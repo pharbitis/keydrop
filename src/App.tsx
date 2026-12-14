@@ -37,6 +37,8 @@ export const App: React.FC = () => {
   const [alphaUsernameInput, setAlphaUsernameInput] = useState('');
   const [alphaUser, setAlphaUser] = useState<AlphaOsuUserMeta | null>(null);
   const [alphaItems, setAlphaItems] = useState<BeatmapSetItem[]>([]);
+  const [alphaTotal, setAlphaTotal] = useState(0);
+  const [alphaPage, setAlphaPage] = useState(1);
   const [alphaLoading, setAlphaLoading] = useState(false);
   const [alphaMessage, setAlphaMessage] = useState<string | null>(null);
 
@@ -274,19 +276,24 @@ export const App: React.FC = () => {
         return;
       }
       setAlphaUser(loginRes.user);
+      const preferredKeys = loginRes.user.keyCount ? [loginRes.user.keyCount] : [4];
       const recRes = await window.osuApi.alphaosu.getRecommendations({
-        minStars: 3.5,
-        maxStars: 8.5,
-        minPassPercent: 40,
-        keyCount: [4],
-        pageSize: 30,
+        minStars: 0,
+        maxStars: 15,
+        minPassPercent: 20,
+        keyCount: preferredKeys,
+        mods: loginRes.user.defaultMods,
+        page: 1,
+        pageSize: 24,
       });
       if (!recRes.success) {
         setAlphaMessage(recRes.message || '拉取推荐列表失败');
       } else {
         setAlphaItems(recRes.items);
+        setAlphaTotal(recRes.total);
+        setAlphaPage(1);
         registerItems(recRes.items);
-        showToast(`已拉取 ${recRes.items.length} 张 AlphaOsu 吃分推荐`);
+        showToast(`已拉取 ${recRes.items.length} / ${recRes.total} 张 AlphaOsu 吃分推荐`);
       }
     } finally {
       setAlphaLoading(false);
@@ -294,34 +301,52 @@ export const App: React.FC = () => {
   }, [alphaUsernameInput, registerItems, showToast]);
 
   const handleAlphaRefresh = useCallback(
-    async (filters: { minStars: number; maxStars: number; minPassPercent: number; keys: number[] }) => {
+    async (filters: {
+      minStars: number;
+      maxStars: number;
+      minPassPercent: number;
+      keys: number[];
+      mods?: string[];
+      append?: boolean;
+    }) => {
       setAlphaLoading(true);
       setAlphaMessage(null);
+      const targetPage = filters.append ? alphaPage + 1 : 1;
       try {
         const recRes = await window.osuApi.alphaosu.getRecommendations({
           minStars: filters.minStars,
           maxStars: filters.maxStars,
           minPassPercent: filters.minPassPercent,
           keyCount: filters.keys,
-          pageSize: 30,
+          mods: filters.mods,
+          page: targetPage,
+          pageSize: 24,
         });
         if (!recRes.success) {
           setAlphaMessage(recRes.message || '拉取失败');
         } else {
-          setAlphaItems(recRes.items);
+          setAlphaTotal(recRes.total);
+          setAlphaPage(targetPage);
+          setAlphaItems((prev) =>
+            filters.append
+              ? [...prev, ...recRes.items.filter((x) => !prev.some((p) => p.sid === x.sid && p.alphaMeta?.bid === x.alphaMeta?.bid))]
+              : recRes.items
+          );
           registerItems(recRes.items);
         }
       } finally {
         setAlphaLoading(false);
       }
     },
-    [registerItems]
+    [alphaPage, registerItems]
   );
 
   const handleAlphaLogout = useCallback(async () => {
     await window.osuApi.alphaosu.logout();
     setAlphaUser(null);
     setAlphaItems([]);
+    setAlphaTotal(0);
+    setAlphaPage(1);
     setAlphaMessage(null);
   }, []);
 
@@ -410,6 +435,7 @@ export const App: React.FC = () => {
             curatedItems={hydratedCurated}
             alphaUser={alphaUser}
             alphaItems={hydratedAlpha}
+            alphaTotal={alphaTotal}
             alphaLoading={alphaLoading}
             alphaMessage={alphaMessage}
             alphaUsernameInput={alphaUsernameInput}

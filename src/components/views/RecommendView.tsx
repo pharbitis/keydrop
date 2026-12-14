@@ -25,6 +25,7 @@ interface RecommendViewProps {
   curatedItems: BeatmapSetItem[];
   alphaUser: AlphaOsuUserMeta | null;
   alphaItems: BeatmapSetItem[];
+  alphaTotal: number;
   alphaLoading: boolean;
   alphaMessage: string | null;
   alphaUsernameInput: string;
@@ -36,6 +37,8 @@ interface RecommendViewProps {
     maxStars: number;
     minPassPercent: number;
     keys: number[];
+    mods?: string[];
+    append?: boolean;
   }) => Promise<void>;
   selectedSids: Set<number>;
   onToggleSelect: (sid: number) => void;
@@ -55,6 +58,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
   curatedItems,
   alphaUser,
   alphaItems,
+  alphaTotal,
   alphaLoading,
   alphaMessage,
   alphaUsernameInput,
@@ -85,10 +89,16 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
   const [viewLayout, setViewLayout] = useState<'grid' | 'table'>('grid');
 
   // AlphaOsu filter state
-  const [alphaMinStar, setAlphaMinStar] = useState(3.5);
-  const [alphaMaxStar, setAlphaMaxStar] = useState(8.5);
-  const [alphaMinPass, setAlphaMinPass] = useState(40);
+  const [alphaMinStar, setAlphaMinStar] = useState(0);
+  const [alphaMaxStar, setAlphaMaxStar] = useState(15);
+  const [alphaMinPass, setAlphaMinPass] = useState(20);
   const [alphaKeyMode, setAlphaKeyMode] = useState<'4' | '7' | 'all'>('4');
+  const [alphaModFilter, setAlphaModFilter] = useState<string>('ALL');
+
+  React.useEffect(() => {
+    if (alphaUser?.keyCount === 7) setAlphaKeyMode('7');
+    else if (alphaUser?.keyCount === 4) setAlphaKeyMode('4');
+  }, [alphaUser?.keyCount]);
 
   const filteredCurated = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
@@ -122,13 +132,16 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
   const visibleItems = mode === 'curated' ? filteredCurated : displayedAlpha;
   const unownedVisible = visibleItems.filter((i) => !i.owned);
 
-  const triggerAlphaFetch = () => {
-    const keys = alphaKeyMode === 'all' ? [4, 7] : [Number(alphaKeyMode)];
+  const triggerAlphaFetch = (append = false) => {
+    const keys = alphaKeyMode === 'all' ? [] : [Number(alphaKeyMode)];
+    const mods = alphaModFilter === 'ALL' ? undefined : [alphaModFilter];
     void onAlphaRefresh({
       minStars: alphaMinStar,
       maxStars: alphaMaxStar,
       minPassPercent: alphaMinPass,
       keys,
+      mods,
+      append,
     });
   };
 
@@ -254,11 +267,14 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <span className="badge badge-owned">已连接 AlphaOsu</span>
                   <strong style={{ fontSize: 14 }}>{alphaUser.username}</strong>
-                  {alphaUser.pp !== undefined && (
-                    <span className="badge badge-neutral tabular">{Math.round(alphaUser.pp)} PP</span>
+                  {alphaUser.uid && (
+                    <span className="badge badge-neutral mono">UID {alphaUser.uid}</span>
                   )}
-                  {alphaUser.globalRank !== undefined && (
-                    <span className="badge badge-neutral tabular">#{alphaUser.globalRank}</span>
+                  {alphaUser.keyCount && (
+                    <span className="badge badge-key">{alphaUser.keyCount}K 主玩</span>
+                  )}
+                  {alphaTotal > 0 && (
+                    <span className="badge badge-neutral tabular">共 {alphaTotal} 张推荐</span>
                   )}
                 </div>
                 <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
@@ -266,7 +282,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
                     type="button"
                     className="btn btn-primary btn-sm"
                     disabled={alphaLoading}
-                    onClick={triggerAlphaFetch}
+                    onClick={() => triggerAlphaFetch(false)}
                   >
                     {alphaLoading ? '拉取中...' : '刷新吃分推荐'}
                   </button>
@@ -354,11 +370,23 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
                 ))}
               </div>
 
+              <select
+                className="select"
+                value={alphaModFilter}
+                onChange={(e) => setAlphaModFilter(e.target.value)}
+              >
+                <option value="ALL">全部 Mod</option>
+                <option value="NM">无 Mod (NM)</option>
+                <option value="DT">DT</option>
+                <option value="HT">HT</option>
+                <option value="EZ">EZ</option>
+              </select>
+
               <button
                 type="button"
                 className="btn btn-sm"
                 disabled={alphaLoading}
-                onClick={triggerAlphaFetch}
+                onClick={() => triggerAlphaFetch(false)}
               >
                 应用筛选
               </button>
@@ -486,6 +514,20 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
           allCustomTags={allCustomTags}
           taskBySid={taskBySid}
         />
+      )}
+      {mode === 'alpha' && alphaUser && alphaItems.length < alphaTotal && (
+        <div style={{ display: 'flex', justifyContent: 'center', marginTop: 18 }}>
+          <button
+            type="button"
+            className="btn"
+            disabled={alphaLoading}
+            onClick={() => triggerAlphaFetch(true)}
+          >
+            {alphaLoading
+              ? '加载中...'
+              : `加载更多推荐 (${alphaItems.length} / ${alphaTotal})`}
+          </button>
+        </div>
       )}
     </div>
   );

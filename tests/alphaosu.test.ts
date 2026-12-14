@@ -2,54 +2,72 @@ import { describe, expect, it } from 'vitest';
 import { AlphaOsuService } from '../electron/main/services/alphaosu';
 
 describe('AlphaOsuService', () => {
-  it('stores session cookies on login and sends them on recommend queries', async () => {
-    const seenHeaders: Array<string | null> = [];
+  it('authenticates using uid header from login response and parses real AlphaOsu recommend payload', async () => {
+    const seenUidHeaders: Array<string | null> = [];
     const seenUrls: string[] = [];
 
     const fakeFetch: typeof fetch = async (input, init) => {
       const url = String(input);
       seenUrls.push(url);
       const headers = new Headers(init?.headers);
-      seenHeaders.push(headers.get('cookie'));
+      seenUidHeaders.push(headers.get('uid'));
 
       if (url.endsWith('/api/v1/login')) {
         return new Response(
           JSON.stringify({
             success: true,
             code: 200,
-            data: { username: 'TopManiaPlayer', userId: 12345, pp: 8200, globalRank: 3500 },
+            message: '',
+            data: {
+              uid: '758406',
+              keyCount: 4,
+              gameMode: 3,
+              mod: ['NM'],
+            },
           }),
           {
             status: 200,
-            headers: {
-              'Content-Type': 'application/json',
-              'Set-Cookie': 'session_id=abc123; Path=/; HttpOnly',
-            },
+            headers: { 'Content-Type': 'application/json' },
           }
         );
       }
 
       if (url.includes('/api/v1/self/maps/recommend')) {
+        if (headers.get('uid') !== '758406') {
+          return new Response(
+            JSON.stringify({ success: false, code: 10403, message: 'invalid uid' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
         return new Response(
           JSON.stringify({
             success: true,
             code: 200,
+            message: '',
             data: {
-              total: 1,
+              prev: -1,
+              next: 2,
+              total: 87,
               list: [
                 {
-                  beatmapId: 767046,
-                  beatmapSetId: 347650,
-                  title: 'Triumph & Regret',
-                  artist: 'typeMARS',
-                  version: 'Regret',
-                  mods: '-',
-                  difficulty: 5.48,
+                  id: '5225428/DT/4/3',
+                  mapName: 'Zero-Risk Syndrome - [4K] Expert',
+                  mapLink: 'https://osu.ppy.sh/beatmaps/5225428',
+                  mapCoverUrl: 'https://assets.ppy.sh/beatmaps/2400282/covers/cover.jpg',
+                  mod: ['DT'],
+                  difficulty: 5.9965,
                   keyCount: 4,
-                  passPercent: 0.88,
-                  newRecordPercent: 0.65,
-                  ppIncrement: 32.5,
-                  predictPp: 310,
+                  currentAccuracy: null,
+                  currentPP: null,
+                  predictAccuracy: 0.9642,
+                  predictPP: 312.5,
+                  newRecordPercent: 0.85,
+                  ppIncrement: 42.1,
+                  passPercent: 0.78,
+                  ppIncrementExpect: 32.84,
+                  length: 95,
+                  bpm: 270,
+                  sliderRatio: 0.2493,
                 },
               ],
             },
@@ -62,34 +80,51 @@ describe('AlphaOsuService', () => {
     };
 
     const svc = new AlphaOsuService(fakeFetch);
-    const loginRes = await svc.login('TopManiaPlayer');
+    const loginRes = await svc.login('TestMania4K');
     expect(loginRes.success).toBe(true);
-    expect(loginRes.user?.username).toBe('TopManiaPlayer');
+    expect(loginRes.user?.username).toBe('TestMania4K');
+    expect(loginRes.user?.uid).toBe('758406');
+    expect(loginRes.user?.keyCount).toBe(4);
 
     const recRes = await svc.getRecommendations({
       minStars: 4.5,
-      maxStars: 6.5,
+      maxStars: 7.5,
       minPassPercent: 50,
       maxPassPercent: 100,
       keyCount: [4],
+      mods: ['DT'],
     });
 
     expect(recRes.success).toBe(true);
+    expect(recRes.total).toBe(87);
     expect(recRes.items).toHaveLength(1);
-    expect(recRes.items[0].sid).toBe(347650);
-    expect(recRes.items[0].alphaMeta?.passPercent).toBeCloseTo(88);
-    expect(recRes.items[0].alphaMeta?.expectedPpGain).toBeCloseTo(32.5);
-    expect(seenHeaders[1]).toContain('session_id=abc123');
+    expect(seenUidHeaders[1]).toBe('758406');
     expect(seenUrls[1]).toContain('passPercent=0.5%2C1');
+    expect(seenUrls[1]).toContain('keyCount=4');
+    expect(seenUrls[1]).toContain('mod=DT');
+
+    const item = recRes.items[0];
+    expect(item.sid).toBe(2400282);
+    expect(item.title).toBe('Zero-Risk Syndrome');
+    expect(item.diffs[0].bid).toBe(5225428);
+    expect(item.diffs[0].version).toBe('[4K] Expert');
+    expect(item.diffs[0].patternCategory).toBe('hb');
+    expect(item.diffs[0].lnRatio).toBeCloseTo(0.2493, 3);
+    expect(item.alphaMeta?.mod).toBe('DT');
+    expect(item.alphaMeta?.passPercent).toBeCloseTo(78);
+    expect(item.alphaMeta?.newRecordPercent).toBeCloseTo(85);
+    expect(item.alphaMeta?.expectedPpGain).toBeCloseTo(32.84);
+    expect(item.alphaMeta?.estimatedPp).toBeCloseTo(312.5);
+    expect(item.alphaMeta?.predictAccuracy).toBeCloseTo(96.42);
   });
 
-  it('returns rankRestricted guidance when AlphaOsu rejects an unranked user', async () => {
+  it('maps code 10404 to rankRestricted Chinese guidance', async () => {
     const fakeFetch: typeof fetch = async () =>
       new Response(
         JSON.stringify({
           success: false,
-          code: 404,
-          message: 'User not found in top 10000 leaderboard',
+          code: 10404,
+          message: 'user not found',
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );

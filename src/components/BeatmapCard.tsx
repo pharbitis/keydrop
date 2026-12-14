@@ -207,13 +207,20 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
         {item.alphaMeta && (
           <div className="alpha-metrics tabular">
             <span>
-              存活 <strong style={{ color: 'var(--emerald)' }}>{item.alphaMeta.passPercent}%</strong>
+              存活 <strong style={{ color: 'var(--emerald)' }}>{item.alphaMeta.passPercent.toFixed(0)}%</strong>
             </span>
-            <span>
-              破纪录 <strong>{item.alphaMeta.newRecordPercent}%</strong>
-            </span>
+            {item.alphaMeta.predictAccuracy !== undefined && (
+              <span>
+                预测 <strong>{item.alphaMeta.predictAccuracy.toFixed(1)}%</strong>
+              </span>
+            )}
+            {item.alphaMeta.estimatedPp !== undefined && (
+              <span>
+                <strong>{Math.round(item.alphaMeta.estimatedPp)}</strong> PP
+              </span>
+            )}
             <span style={{ marginLeft: 'auto', color: 'var(--accent)', fontWeight: 700 }}>
-              +{item.alphaMeta.expectedPpGain} PP
+              +{item.alphaMeta.expectedPpGain.toFixed(1)} PP
             </span>
           </div>
         )}

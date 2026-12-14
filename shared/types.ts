@@ -56,7 +56,10 @@ export interface AlphaOsuRecItem {
   passPercent: number;
   newRecordPercent: number;
   expectedPpGain: number;
+  ppIncrement?: number;
   estimatedPp?: number;
+  predictAccuracy?: number;
+  currentPp?: number | null;
   lengthSec?: number;
   bpm?: number;
 }
@@ -264,7 +267,11 @@ export interface LocalOsuStatus {
 
 export interface AlphaOsuUserMeta {
   username: string;
+  uid?: string;
   userId?: number;
+  keyCount?: number;
+  gameMode?: number;
+  defaultMods?: string[];
   pp?: number;
   globalRank?: number;
   countryRank?: number;
