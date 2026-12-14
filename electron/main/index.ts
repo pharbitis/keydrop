@@ -52,10 +52,10 @@ async function createMainWindow(store: AppStore): Promise<BrowserWindow> {
 
   const devUrl = process.env.VITE_DEV_SERVER_URL || (isDevServerAvailable() ? 'http://localhost:5173' : '');
   if (devUrl) {
-    await win.loadURL(devUrl);
+    void win.loadURL(devUrl);
   } else {
     const prodHtml = path.resolve(__dirname, '../../../dist/index.html');
-    await win.loadFile(prodHtml);
+    void win.loadFile(prodHtml);
   }
 
   return win;
@@ -113,30 +113,51 @@ async function bootstrap(): Promise<void> {
   }
 
   if (process.env.KEYDROP_SMOKE_TEST === '1') {
-    mainWindow.webContents.once('did-finish-load', async () => {
+    const logPath = process.env.KEYDROP_SMOKE_LOG;
+    const writeLog = (msg: string) => {
+      if (logPath) fs.appendFileSync(logPath, msg + '\n');
+    };
+    const runSmoke = async () => {
       try {
-        await new Promise((r) => setTimeout(r, 800));
+        writeLog('runSmoke started, url=' + mainWindow!.webContents.getURL());
+        await new Promise((r) => setTimeout(r, 1400));
         const info = await mainWindow!.webContents.executeJavaScript(`
           (async () => {
             const hasApi = Boolean(window.osuApi && window.osuApi.curated);
             const curated = hasApi ? await window.osuApi.curated.list() : [];
             const title = document.title;
             const rootLen = document.getElementById('root')?.innerHTML.length || 0;
-            return { hasApi, curatedCount: curated.length, title, rootLen };
+            const cardCount = document.querySelectorAll('.beatmap-card').length;
+            return { hasApi, curatedCount: curated.length, title, rootLen, cardCount };
           })()
         `);
-        console.log('KEYDROP_SMOKE_RESULT:', JSON.stringify(info));
-        app.exit(info.hasApi && info.curatedCount > 0 && info.rootLen > 100 ? 0 : 1);
+        if (process.env.KEYDROP_SCREENSHOT_PATH) {
+          const img = await mainWindow!.webContents.capturePage();
+          fs.writeFileSync(process.env.KEYDROP_SCREENSHOT_PATH, img.toPNG());
+        }
+        writeLog('KEYDROP_SMOKE_RESULT: ' + JSON.stringify(info));
+        app.exit(info.hasApi && info.curatedCount > 0 && info.rootLen > 100 && info.cardCount > 0 ? 0 : 1);
       } catch (err) {
-        console.error('KEYDROP_SMOKE_ERROR:', err);
+        writeLog('KEYDROP_SMOKE_ERROR: ' + (err instanceof Error ? err.stack || err.message : String(err)));
         app.exit(1);
       }
+    };
+    mainWindow.webContents.on('console-message', (_e, level, msg) => {
+      writeLog(`RENDERER[${level}]: ${msg}`);
     });
+    mainWindow.webContents.once('dom-ready', () => void runSmoke());
   }
 }
 
 app.whenReady().then(() => {
-  void bootstrap();
+  bootstrap().catch((err) => {
+    const logPath = process.env.KEYDROP_SMOKE_LOG;
+    if (logPath) {
+      fs.appendFileSync(logPath, 'BOOTSTRAP_ERROR: ' + (err instanceof Error ? err.stack || err.message : String(err)) + '\n');
+    }
+    console.error('KEYDROP bootstrap failed:', err);
+    if (process.env.KEYDROP_SMOKE_TEST === '1') app.exit(1);
+  });
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       void bootstrap();

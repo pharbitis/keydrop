@@ -250,7 +250,7 @@ export class DownloadManager {
 
     try {
       for (let i = 0; i < mirrors.length; i++) {
-        if (controller.signal.aborted || task.status === 'cancelled') {
+        if (controller.signal.aborted) {
           task.status = 'cancelled';
           task.finishedAt = Date.now();
           this.broadcast(true);
@@ -280,7 +280,7 @@ export class DownloadManager {
           break;
         } catch (err) {
           await fs.promises.unlink(partPath).catch(() => undefined);
-          if (controller.signal.aborted || task.status === 'cancelled') {
+          if (controller.signal.aborted) {
             task.status = 'cancelled';
             task.finishedAt = Date.now();
             this.broadcast(true);
