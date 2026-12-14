@@ -1,0 +1,151 @@
+import { app, BrowserWindow, shell } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { broadcastToRenderer, registerIpcHandlers } from './ipc-handlers';
+import { AlphaOsuService } from './services/alphaosu';
+import { CuratedLibraryService, resolveCuratedDataPath } from './services/curated-library';
+import { DownloadManager } from './services/download-manager';
+import { detectOsuInstallation, LocalOsuService } from './services/local-osu';
+import { OsuSearchService } from './services/osu-search';
+import { AppStore } from './services/store';
+
+let mainWindow: BrowserWindow | null = null;
+
+function isDevServerAvailable(): boolean {
+  return process.env.KEYDROP_DEV === '1' || !app.isPackaged && fs.existsSync(path.resolve(process.cwd(), 'vite.config.mts')) && !fs.existsSync(path.resolve(__dirname, '../../../dist/index.html'));
+}
+
+async function createMainWindow(store: AppStore): Promise<BrowserWindow> {
+  const settings = store.getSettings();
+  const win = new BrowserWindow({
+    width: 1300,
+    height: 840,
+    minWidth: 1040,
+    minHeight: 680,
+    show: false,
+    autoHideMenuBar: true,
+    backgroundColor: settings.theme === 'dark' ? '#0d1017' : '#f5f6f8',
+    title: 'KEYDROP — Osu!Mania 谱面下载器',
+    webPreferences: {
+      preload: path.resolve(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false,
+    },
+  });
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        void shell.openExternal(url);
+      }
+    } catch {
+      // ignore
+    }
+    return { action: 'deny' };
+  });
+
+  win.once('ready-to-show', () => {
+    win.show();
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL || (isDevServerAvailable() ? 'http://localhost:5173' : '');
+  if (devUrl) {
+    await win.loadURL(devUrl);
+  } else {
+    const prodHtml = path.resolve(__dirname, '../../../dist/index.html');
+    await win.loadFile(prodHtml);
+  }
+
+  return win;
+}
+
+async function bootstrap(): Promise<void> {
+  const userDataDir = app.getPath('userData');
+  const defaultDownloadDir = path.join(app.getPath('documents'), 'KEYDROP-Downloads');
+  const store = new AppStore(userDataDir, defaultDownloadDir);
+  const localOsu = new LocalOsuService();
+  const search = new OsuSearchService(store);
+  const curated = new CuratedLibraryService(resolveCuratedDataPath(), localOsu, search);
+  const alphaosu = new AlphaOsuService(fetch, search);
+
+  const downloads = new DownloadManager(store, localOsu, {
+    onQueueUpdated: (tasks) => {
+      broadcastToRenderer(() => mainWindow, 'downloads:queueUpdated', tasks);
+    },
+    onOwnedUpdated: () => {
+      broadcastToRenderer(() => mainWindow, 'localOsu:ownedUpdated', localOsu.getStatus());
+    },
+  });
+
+  // Auto-detect osu! stable installation on first launch if not configured
+  let settings = store.getSettings();
+  if (!settings.songsDir) {
+    const detected = detectOsuInstallation();
+    if (detected) {
+      settings = store.updateSettings({
+        osuDir: detected.osuDir,
+        songsDir: detected.songsDir,
+      });
+    } else if (settings.importMode === 'extract_to_songs') {
+      settings = store.updateSettings({ importMode: 'save_osz_to_dir' });
+    }
+  }
+
+  registerIpcHandlers({
+    store,
+    localOsu,
+    search,
+    curated,
+    alphaosu,
+    downloads,
+    getWindow: () => mainWindow,
+  });
+
+  mainWindow = await createMainWindow(store);
+
+  // Initial scan in background after window creation
+  if (settings.songsDir && fs.existsSync(settings.songsDir)) {
+    void localOsu.scanSongsDir(settings.songsDir, settings.osuDir).then((status) => {
+      broadcastToRenderer(() => mainWindow, 'localOsu:ownedUpdated', status);
+    });
+  }
+
+  if (process.env.KEYDROP_SMOKE_TEST === '1') {
+    mainWindow.webContents.once('did-finish-load', async () => {
+      try {
+        await new Promise((r) => setTimeout(r, 800));
+        const info = await mainWindow!.webContents.executeJavaScript(`
+          (async () => {
+            const hasApi = Boolean(window.osuApi && window.osuApi.curated);
+            const curated = hasApi ? await window.osuApi.curated.list() : [];
+            const title = document.title;
+            const rootLen = document.getElementById('root')?.innerHTML.length || 0;
+            return { hasApi, curatedCount: curated.length, title, rootLen };
+          })()
+        `);
+        console.log('KEYDROP_SMOKE_RESULT:', JSON.stringify(info));
+        app.exit(info.hasApi && info.curatedCount > 0 && info.rootLen > 100 ? 0 : 1);
+      } catch (err) {
+        console.error('KEYDROP_SMOKE_ERROR:', err);
+        app.exit(1);
+      }
+    });
+  }
+}
+
+app.whenReady().then(() => {
+  void bootstrap();
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      void bootstrap();
+    }
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
