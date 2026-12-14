@@ -40,6 +40,7 @@ describe('AppStore', () => {
     expect(settings.concurrency).toBe(3);
     expect(settings.preferredMirror).toBe('sayobot');
     expect(settings.packageVariant).toBe('novideo');
+    expect(settings.importMode).toBe('save_osz_to_songs');
     expect(settings.defaultKeyCount).toBe(4);
 
     const tagStore = store.getTagStore();

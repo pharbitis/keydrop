@@ -38,7 +38,7 @@ function createDefaultSettings(defaultDownloadDir: string): AppSettings {
     osuDir: '',
     songsDir: '',
     downloadDir: defaultDownloadDir,
-    importMode: 'extract_to_songs',
+    importMode: 'save_osz_to_songs',
     preferredMirror: 'sayobot',
     packageVariant: 'novideo',
     concurrency: 3,

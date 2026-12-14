@@ -105,7 +105,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="setting-row">
             <div className="setting-label">
               <strong>下载完成后导入方式</strong>
-              <small>推荐「自动解压到 Songs」，下载完毕后在 osu! 选歌界面按 F5 即可刷新识别</small>
+              <small>osu! stable 推荐「直接保存 .osz 到 Songs 根目录」，进入选歌界面或重开游戏即可自动导入且零加载报错</small>
             </div>
             <select
               className="select"
@@ -114,9 +114,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 void onUpdateSettings({ importMode: e.target.value as ImportMode })
               }
             >
-              <option value="extract_to_songs">自动解压到 Songs 文件夹（推荐）</option>
-              <option value="save_osz_to_songs">保存 .osz 到 Songs 根目录（重开游戏自动导入）</option>
-              <option value="save_osz_to_dir">仅保存 .osz 到下载目录（手动拖入）</option>
+              <option value="save_osz_to_songs">直接下载 .osz 到 Songs 根目录（osu! stable 推荐）</option>
+              <option value="save_osz_to_dir">仅保存 .osz 到下载目录（手动拖入游戏）</option>
+              <option value="extract_to_songs">手动解压文件夹到 Songs（需游戏内按 F5 重建索引）</option>
             </select>
           </div>
         </section>

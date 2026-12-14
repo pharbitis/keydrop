@@ -1,21 +1,164 @@
 import React, { useState } from 'react';
 import {
   Check,
-  ChevronDown,
-  ChevronUp,
   Download,
   ExternalLink,
   Play,
   Square,
   Tag,
 } from 'lucide-react';
+import { getOsuDifficultyStyle } from '@shared/star-color';
 import type {
+  BeatmapDiff,
   BeatmapSetItem,
   BeatmapUserAnnotation,
   CustomTag,
   DownloadTask,
 } from '@shared/types';
 import { formatDuration, getStarBadgeStyle } from '../utils/format';
+
+const DifficultyHoverStrip: React.FC<{
+  diffs: BeatmapDiff[];
+  compact?: boolean;
+}> = ({ diffs, compact = false }) => {
+  const [open, setOpen] = useState(false);
+  const [openBelow, setOpenBelow] = useState(false);
+  const [hoveredIdx, setHoveredIdx] = useState<number>(diffs.length - 1);
+  const wrapRef = React.useRef<HTMLDivElement | null>(null);
+
+  if (diffs.length === 0) return null;
+
+  const maxDots = compact ? 10 : 14;
+  const visibleDots = diffs.slice(0, maxDots);
+  const overflowCount = diffs.length - visibleDots.length;
+  const activeDiff = diffs[Math.min(hoveredIdx, diffs.length - 1)] ?? diffs[0];
+  const activeLnPct = Math.round(activeDiff.lnRatio * 100);
+
+  const handleOpen = () => {
+    const rect = wrapRef.current?.getBoundingClientRect();
+    setOpenBelow(Boolean(rect && rect.top < 270));
+    setOpen(true);
+  };
+
+  return (
+    <div
+      ref={wrapRef}
+      className="diff-strip-wrap"
+      onMouseEnter={handleOpen}
+      onMouseLeave={() => setOpen(false)}
+    >
+      <div
+        className="diff-pills"
+        aria-label={`共 ${diffs.length} 个难度，悬停查看详情`}
+      >
+        {visibleDots.map((d, idx) => {
+          const style = getOsuDifficultyStyle(d.stars);
+          const isActive = open && hoveredIdx === idx;
+          return (
+            <span
+              key={`${d.bid}-${idx}`}
+              className={`diff-pill-dot ${isActive ? 'active' : ''}`}
+              style={{
+                backgroundColor: style.bg,
+                border: style.border ? `1px solid ${style.border}` : undefined,
+              }}
+              onMouseEnter={() => {
+                setHoveredIdx(idx);
+                handleOpen();
+              }}
+            />
+          );
+        })}
+        {overflowCount > 0 && (
+          <span className="diff-count-more tabular">+{overflowCount}</span>
+        )}
+      </div>
+
+      {!compact && (
+        <span style={{ fontSize: 11, color: 'var(--text-muted)' }} className="tabular">
+          {diffs.length > 1 ? `${diffs.length} 难度` : activeDiff.version ? (activeDiff.version.startsWith('[') ? activeDiff.version : `[${activeDiff.version}]`) : ''}
+        </span>
+      )}
+
+      {open && (
+        <div
+          className="diff-tooltip"
+          role="tooltip"
+          style={
+            openBelow
+              ? { top: 'calc(100% + 8px)', bottom: 'auto' }
+              : { bottom: 'calc(100% + 8px)', top: 'auto' }
+          }
+        >
+          <div className="diff-tooltip-header tabular">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+              <span
+                className="diff-star-chip"
+                style={getStarBadgeStyle(activeDiff.stars)}
+              >
+                {activeDiff.stars.toFixed(2)}★
+              </span>
+              <span
+                style={{
+                  fontWeight: 650,
+                  color: '#fff',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {activeDiff.version || `${activeDiff.keys}K`}
+              </span>
+            </div>
+            <span style={{ color: '#94a3b8', flexShrink: 0 }}>
+              {activeDiff.keys}K · LN {activeLnPct}%
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, fontSize: 11, color: '#94a3b8' }} className="tabular">
+            <span>BPM {activeDiff.bpm || '-'}</span>
+            {activeDiff.lengthSec > 0 && <span>时长 {formatDuration(activeDiff.lengthSec)}</span>}
+            {activeDiff.od > 0 && <span>OD {activeDiff.od}</span>}
+            {activeDiff.hp > 0 && <span>HP {activeDiff.hp}</span>}
+          </div>
+
+          {diffs.length > 1 && (
+            <div className="diff-tooltip-list tabular">
+              {diffs.map((d, idx) => (
+                <div
+                  key={`${d.bid}-${idx}`}
+                  className={`diff-tooltip-row ${hoveredIdx === idx ? 'active' : ''}`}
+                  onMouseEnter={() => setHoveredIdx(idx)}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                    <span
+                      className="diff-star-chip"
+                      style={getStarBadgeStyle(d.stars)}
+                    >
+                      {d.stars.toFixed(2)}★
+                    </span>
+                    <span
+                      style={{
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {d.version || `${d.keys}K`}
+                    </span>
+                  </div>
+                  <span style={{ flexShrink: 0, color: '#94a3b8', fontSize: 10.5 }}>
+                    {d.keys}K · LN {Math.round(d.lnRatio * 100)}%
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
 
 export interface BeatmapCardProps {
   item: BeatmapSetItem;
@@ -44,7 +187,6 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
   allCustomTags,
   activeTask,
 }) => {
-  const [expanded, setExpanded] = useState(false);
   const [imgError, setImgError] = useState(false);
 
   const primaryDiff = item.diffs[item.diffs.length - 1] ?? item.diffs[0];
@@ -185,13 +327,7 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
       <div className="card-body">
         {primaryDiff && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }} className="mono">
-              {primaryDiff.version
-                ? primaryDiff.version.startsWith('[')
-                  ? primaryDiff.version
-                  : `[${primaryDiff.version}]`
-                : `#${item.sid}`}
-            </span>
+            <DifficultyHoverStrip diffs={item.diffs} />
             <div className="ln-bar-wrap tabular" title={`米(单点) ${ricePercent}% / 面(LN) ${lnPercent}%`}>
               <span>LN {lnPercent}%</span>
               <div className="ln-bar">
@@ -249,22 +385,6 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
         </div>
       </div>
 
-      {expanded && item.diffs.length > 1 && (
-        <div className="diffs-drawer tabular">
-          {item.diffs.map((d) => (
-            <div key={d.bid} className="diff-line">
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {d.keys}K · {d.version}
-              </span>
-              <span style={{ flexShrink: 0, display: 'inline-flex', gap: 8 }}>
-                <span>{d.stars.toFixed(2)}★</span>
-                <span style={{ color: 'var(--text-muted)' }}>LN {Math.round(d.lnRatio * 100)}%</span>
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-
       <div className="card-footer">
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           <button
@@ -276,17 +396,6 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
             <Tag size={13} />
             Tag{customTagObjects.length > 0 ? ` (${customTagObjects.length})` : ''}
           </button>
-
-          {item.diffs.length > 1 && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => setExpanded((v) => !v)}
-            >
-              {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-              {item.diffs.length} 难度
-            </button>
-          )}
 
           <button
             type="button"
@@ -357,7 +466,7 @@ export const BeatmapTable: React.FC<{
             <th style={{ width: 34 }} />
             <th style={{ width: 36 }} />
             <th>曲目 / 谱师</th>
-            <th>键数 & 星级</th>
+            <th>难度分布 (悬停预览)</th>
             <th>BPM / 时长</th>
             <th>LN%</th>
             <th>标签</th>
@@ -401,7 +510,7 @@ export const BeatmapTable: React.FC<{
                     {isPlaying ? <Square size={12} fill="currentColor" /> : <Play size={13} />}
                   </button>
                 </td>
-                <td style={{ maxWidth: 280 }}>
+                <td style={{ maxWidth: 260 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <span
                       style={{
@@ -431,21 +540,16 @@ export const BeatmapTable: React.FC<{
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    {item.artist} · {item.creator} {diff?.version ? `· [${diff.version}]` : ''}
+                    {item.artist} · {item.creator}
                   </div>
                 </td>
                 <td className="tabular" style={{ whiteSpace: 'nowrap' }}>
-                  <span className="badge badge-key" style={{ marginRight: 5 }}>
-                    {diff?.keys ?? 4}K
-                  </span>
-                  <span className="badge" style={getStarBadgeStyle(diff?.stars ?? 0)}>
-                    {(diff?.stars ?? 0).toFixed(2)}★
-                  </span>
-                  {item.curatedMeta?.mod && item.curatedMeta.mod !== '-' && (
-                    <span className="badge badge-mod" style={{ marginLeft: 4 }}>
-                      +{item.curatedMeta.mod}
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <DifficultyHoverStrip diffs={item.diffs} compact />
+                    <span className="badge" style={getStarBadgeStyle(diff?.stars ?? 0)}>
+                      {(diff?.stars ?? 0).toFixed(2)}★
                     </span>
-                  )}
+                  </div>
                 </td>
                 <td className="tabular" style={{ whiteSpace: 'nowrap', fontSize: 12, color: 'var(--text-secondary)' }}>
                   {item.bpm || diff?.bpm || 0} / {formatDuration(diff?.lengthSec ?? 0)}

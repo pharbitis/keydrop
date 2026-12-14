@@ -172,7 +172,10 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
                                 } ${formatSpeed(task.speedBytesPerSec)}`}
                               {task.status === 'verifying' && '校验 .osz 完整性...'}
                               {task.status === 'importing' && '正在导入本地目录...'}
-                              {task.status === 'completed' && '已完成并导入（游戏内按 F5 刷新）'}
+                              {task.status === 'completed' &&
+                                (task.targetPath?.toLowerCase().endsWith('.osz')
+                                  ? '已下载 .osz（进入选歌界面或按 F5 自动导入）'
+                                  : '已完成并解压（游戏内按 F5 刷新）')}
                               {task.status === 'cancelled' && '已取消'}
                               {task.status === 'failed' && (task.error || '下载失败')}
                             </div>

@@ -1,3 +1,4 @@
+import { getOsuDifficultyStyle } from '@shared/star-color';
 import type { BeatmapSetItem, BeatmapTagSnapshot, CuratedTier } from '@shared/types';
 
 export const TIER_META: Array<{ id: CuratedTier; label: string; sub: string }> = [
@@ -55,12 +56,17 @@ export function formatSpeed(bytesPerSec: number): string {
   return `${(bytesPerSec / (1024 * 1024)).toFixed(2)} MB/s`;
 }
 
-export function getStarBadgeStyle(stars: number): { background: string; color: string } {
-  if (stars < 2.5) return { background: 'rgba(16, 185, 129, 0.14)', color: '#059669' };
-  if (stars < 4.0) return { background: 'rgba(14, 165, 233, 0.14)', color: '#0284c7' };
-  if (stars < 5.3) return { background: 'rgba(245, 158, 11, 0.16)', color: '#d97706' };
-  if (stars < 6.5) return { background: 'rgba(232, 68, 120, 0.15)', color: '#e84478' };
-  return { background: 'rgba(139, 92, 246, 0.18)', color: '#8b5cf6' };
+export function getStarBadgeStyle(stars: number): {
+  background: string;
+  color: string;
+  border?: string;
+} {
+  const s = getOsuDifficultyStyle(stars);
+  return {
+    background: s.bg,
+    color: s.text,
+    ...(s.border ? { border: `1px solid ${s.border}` } : {}),
+  };
 }
 
 export function buildTagSnapshot(item: BeatmapSetItem): BeatmapTagSnapshot {

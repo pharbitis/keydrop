@@ -88,7 +88,10 @@ async function bootstrap(): Promise<void> {
         osuDir: detected.osuDir,
         songsDir: detected.songsDir,
       });
-    } else if (settings.importMode === 'extract_to_songs') {
+    } else if (
+      settings.importMode === 'extract_to_songs' ||
+      settings.importMode === 'save_osz_to_songs'
+    ) {
       settings = store.updateSettings({ importMode: 'save_osz_to_dir' });
     }
   }
