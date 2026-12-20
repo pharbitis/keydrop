@@ -59,6 +59,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const usesDownloadDir =
+    settings.clientType === 'lazer' ||
+    settings.importMode === 'save_osz_to_dir' ||
+    !settings.songsDir;
+
   return (
     <div className="view-scroll">
       <div className="view-header">
@@ -221,25 +226,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </>
           )}
 
-          <div className="setting-row">
-            <div className="setting-label">
-              <strong>默认 .osz 下载目录</strong>
-              <small className="mono">{settings.downloadDir}</small>
+          {usesDownloadDir && (
+            <div className="setting-row">
+              <div className="setting-label">
+                <strong>
+                  {settings.clientType === 'lazer'
+                    ? '.osz 下载与导入目录（lazer）'
+                    : '自定义 .osz 下载目录'}
+                </strong>
+                <small className="mono">{settings.downloadDir}</small>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button type="button" className="btn btn-sm" onClick={() => void onPickDownloadDir()}>
+                  更改目录
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon"
+                  title="打开下载目录"
+                  onClick={() => void onOpenDownloadFolder()}
+                >
+                  <FolderOpen size={14} />
+                </button>
+              </div>
             </div>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button type="button" className="btn btn-sm" onClick={() => void onPickDownloadDir()}>
-                更改目录
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-icon"
-                title="打开下载目录"
-                onClick={() => void onOpenDownloadFolder()}
-              >
-                <FolderOpen size={14} />
-              </button>
-            </div>
-          </div>
+          )}
         </section>
 
         <section className="settings-card">
