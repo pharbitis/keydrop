@@ -5,7 +5,12 @@ import { broadcastToRenderer, registerIpcHandlers } from './ipc-handlers';
 import { AlphaOsuService } from './services/alphaosu';
 import { CuratedLibraryService, resolveCuratedDataPath } from './services/curated-library';
 import { DownloadManager } from './services/download-manager';
-import { detectOsuInstallation, LocalOsuService } from './services/local-osu';
+import {
+  detectLazerInstallation,
+  detectOsuInstallation,
+  LocalOsuService,
+  spawnOszInLazer,
+} from './services/local-osu';
 import { OsuSearchService } from './services/osu-search';
 import { AppStore } from './services/store';
 
@@ -68,9 +73,22 @@ async function bootstrap(): Promise<void> {
   const localOsu = new LocalOsuService();
   const search = new OsuSearchService(store);
   const curated = new CuratedLibraryService(resolveCuratedDataPath(), localOsu, search);
-  const alphaosu = new AlphaOsuService(fetch, search);
+  const alphaosu = new AlphaOsuService(fetch, search, (user) => {
+    store.updateSettings({
+      alphaUsername: user?.username ?? '',
+      alphaSession: user,
+    });
+  });
 
   const downloads = new DownloadManager(store, localOsu, {
+    lazerLauncher: async (oszPath) => {
+      const curSettings = store.getSettings();
+      if (curSettings.lazerExePath && fs.existsSync(curSettings.lazerExePath)) {
+        spawnOszInLazer(oszPath, curSettings.lazerExePath);
+      } else {
+        await shell.openPath(oszPath);
+      }
+    },
     onQueueUpdated: (tasks) => {
       broadcastToRenderer(() => mainWindow, 'downloads:queueUpdated', tasks);
     },
@@ -79,14 +97,30 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  // Auto-detect osu! stable installation on first launch if not configured
+  // Restore persisted AlphaOsu session so user doesn't need to re-login on restart
   let settings = store.getSettings();
+  if (settings.alphaSession?.uid) {
+    alphaosu.restoreSession(settings.alphaSession);
+  }
+
+  // Auto-detect osu! stable & lazer installations if not yet configured
+  if (!settings.lazerExePath) {
+    const detectedLazer = detectLazerInstallation();
+    if (detectedLazer?.exePath) {
+      settings = store.updateSettings({ lazerExePath: detectedLazer.exePath });
+    }
+  }
   if (!settings.songsDir) {
     const detected = detectOsuInstallation();
     if (detected) {
       settings = store.updateSettings({
         osuDir: detected.osuDir,
         songsDir: detected.songsDir,
+      });
+    } else if (settings.lazerExePath && settings.clientType === 'stable') {
+      settings = store.updateSettings({
+        clientType: 'lazer',
+        importMode: 'lazer_auto_import',
       });
     } else if (
       settings.importMode === 'extract_to_songs' ||
@@ -109,7 +143,13 @@ async function bootstrap(): Promise<void> {
   mainWindow = await createMainWindow(store);
 
   // Initial scan in background after window creation
-  if (settings.songsDir && fs.existsSync(settings.songsDir)) {
+  if (settings.clientType === 'lazer') {
+    void localOsu
+      .scanLazerLibrary(settings.downloadDir, settings.lazerImportedSids, settings.lazerExePath)
+      .then((status) => {
+        broadcastToRenderer(() => mainWindow, 'localOsu:ownedUpdated', status);
+      });
+  } else if (settings.songsDir && fs.existsSync(settings.songsDir)) {
     void localOsu.scanSongsDir(settings.songsDir, settings.osuDir).then((status) => {
       broadcastToRenderer(() => mainWindow, 'localOsu:ownedUpdated', status);
     });

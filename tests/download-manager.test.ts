@@ -155,4 +155,38 @@ describe('DownloadManager', () => {
     expect(maxConcurrentRequests).toBeLessThanOrEqual(2);
     expect(mgr.getQueue().every((t) => t.status === 'completed')).toBe(true);
   });
+
+  it('downloads .osz and invokes lazer import launcher in osu!lazer auto-import mode', async () => {
+    const dlDir = path.join(tmpDir, 'lazer-dl');
+    const store = new AppStore(tmpDir, dlDir);
+    store.updateSettings({
+      clientType: 'lazer',
+      importMode: 'lazer_auto_import',
+      downloadDir: dlDir,
+      preferredMirror: 'beatconnect',
+      concurrency: 2,
+    });
+
+    const localOsu = new LocalOsuService();
+    const launchedPaths: string[] = [];
+    const urlBuilder = (mirror: MirrorId, sid: number) => `${baseUrl}/${mirror}/${sid}`;
+    const mgr = new DownloadManager(store, localOsu, {
+      urlBuilder,
+      retryDelayMs: 5,
+      lazerLauncher: async (oszPath) => {
+        launchedPaths.push(oszPath);
+      },
+    });
+
+    mgr.enqueue([{ sid: 777123, title: 'Lazer Map', artist: 'Artist' }]);
+    await mgr.waitForIdle();
+
+    const task = mgr.getQueue()[0];
+    expect(task.status).toBe('completed');
+    expect(task.targetPath?.endsWith('.osz')).toBe(true);
+    expect(fs.existsSync(task.targetPath!)).toBe(true);
+    expect(launchedPaths).toEqual([task.targetPath]);
+    expect(localOsu.hasSid(777123)).toBe(true);
+    expect(store.getSettings().lazerImportedSids).toContain(777123);
+  });
 });

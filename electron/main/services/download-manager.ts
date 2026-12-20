@@ -34,6 +34,7 @@ export function buildMirrorDownloadUrl(
 export interface DownloadManagerOptions {
   urlBuilder?: (mirror: MirrorId, sid: number, variant: PackageVariant) => string;
   retryDelayMs?: number;
+  lazerLauncher?: (oszPath: string) => Promise<void>;
   onQueueUpdated?: (tasks: DownloadTask[]) => void;
   onOwnedUpdated?: () => void;
 }
@@ -44,6 +45,7 @@ export class DownloadManager {
   private activeCount = 0;
   private idleResolvers: Array<() => void> = [];
   private lastBroadcastAt = 0;
+  private lazerLaunchChain: Promise<void> = Promise.resolve();
 
   private readonly urlBuilder: (mirror: MirrorId, sid: number, variant: PackageVariant) => string;
   private readonly retryDelayMs: number;
@@ -320,7 +322,26 @@ export class DownloadManager {
       const hasSongsDir = Boolean(settings.songsDir && fs.existsSync(settings.songsDir));
       let targetPath = '';
 
-      if (settings.importMode === 'extract_to_songs' && hasSongsDir) {
+      if (settings.clientType === 'lazer' || settings.importMode === 'lazer_auto_import') {
+        targetPath = await this.localOsu.saveOszFile(
+          partPath,
+          settings.downloadDir,
+          { sid: task.sid, artist: task.artist, title: task.title },
+          true
+        );
+        this.store.recordLazerImportedSid(task.sid);
+        if (settings.importMode === 'lazer_auto_import' && this.options.lazerLauncher) {
+          const launcher = this.options.lazerLauncher;
+          const fileToLaunch = targetPath;
+          this.lazerLaunchChain = this.lazerLaunchChain
+            .then(async () => {
+              await launcher(fileToLaunch);
+              await new Promise((r) => setTimeout(r, 450));
+            })
+            .catch(() => undefined);
+          await this.lazerLaunchChain;
+        }
+      } else if (settings.importMode === 'extract_to_songs' && hasSongsDir) {
         targetPath = await this.localOsu.extractOszToSongs(partPath, settings.songsDir, {
           sid: task.sid,
           artist: task.artist,

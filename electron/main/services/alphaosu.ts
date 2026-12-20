@@ -136,17 +136,29 @@ export class AlphaOsuService {
 
   constructor(
     private readonly fetchImpl: typeof fetch = fetch,
-    private readonly searchService?: OsuSearchService
+    private readonly searchService?: OsuSearchService,
+    private readonly onSessionUpdated?: (user: AlphaOsuUserMeta | null) => void
   ) {}
 
   getCurrentUser(): AlphaOsuUserMeta | null {
     return this.currentUser ? { ...this.currentUser } : null;
   }
 
+  restoreSession(user: AlphaOsuUserMeta | null | undefined): void {
+    if (!user || !user.uid || !user.username) {
+      this.uid = '';
+      this.currentUser = null;
+      return;
+    }
+    this.uid = String(user.uid);
+    this.currentUser = { ...user, uid: String(user.uid) };
+  }
+
   logout(): void {
     this.uid = '';
     this.cookieHeader = '';
     this.currentUser = null;
+    this.onSessionUpdated?.(null);
   }
 
   async getConfig(): Promise<{ dataUpdatedTime?: number; reachable: boolean }> {
@@ -227,6 +239,7 @@ export class AlphaOsuService {
         avatarUrl: d.avatarUrl ? String(d.avatarUrl) : undefined,
       };
 
+      this.onSessionUpdated?.(this.currentUser);
       return { success: true, user: this.currentUser };
     } catch (err) {
       return {
@@ -236,7 +249,10 @@ export class AlphaOsuService {
     }
   }
 
-  async getRecommendations(params: AlphaOsuRecommendParams): Promise<AlphaOsuRecommendResult> {
+  async getRecommendations(
+    params: AlphaOsuRecommendParams,
+    allowRelogin = true
+  ): Promise<AlphaOsuRecommendResult> {
     if (!this.uid) {
       return {
         success: false,
@@ -287,6 +303,15 @@ export class AlphaOsuService {
       } | null;
 
       if (!res.ok || !json || json.success === false) {
+        const isUidError =
+          json?.code === 10403 || /invalid uid/i.test(json?.message || '');
+        if (isUidError && allowRelogin && this.currentUser?.username) {
+          const relogin = await this.login(this.currentUser.username);
+          if (relogin.success) {
+            return this.getRecommendations(params, false);
+          }
+        }
+
         const mapped = mapAlphaError(json?.code, json?.message || `HTTP ${res.status}`);
         return {
           success: false,

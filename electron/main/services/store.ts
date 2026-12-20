@@ -35,8 +35,11 @@ function createDefaultTags(): UserTagStore {
 
 function createDefaultSettings(defaultDownloadDir: string): AppSettings {
   return {
+    clientType: 'stable',
     osuDir: '',
     songsDir: '',
+    lazerExePath: '',
+    lazerImportedSids: [],
     downloadDir: defaultDownloadDir,
     importMode: 'save_osz_to_songs',
     preferredMirror: 'sayobot',
@@ -44,6 +47,7 @@ function createDefaultSettings(defaultDownloadDir: string): AppSettings {
     concurrency: 3,
     theme: 'light',
     alphaUsername: '',
+    alphaSession: null,
     defaultKeyCount: 4,
     skipOwnedOnBatch: true,
   };
@@ -90,7 +94,17 @@ export class AppStore {
 
     const defaults = createDefaultSettings(defaultDownloadDir);
     const loadedSettings = safeReadJson<Partial<AppSettings>>(this.settingsPath, () => ({}));
-    this.settings = { ...defaults, ...loadedSettings };
+    this.settings = {
+      ...defaults,
+      ...loadedSettings,
+      lazerImportedSids: Array.isArray(loadedSettings.lazerImportedSids)
+        ? [...new Set(loadedSettings.lazerImportedSids.map(Number).filter((n) => Number.isFinite(n) && n > 0))]
+        : [],
+      alphaSession:
+        loadedSettings.alphaSession && typeof loadedSettings.alphaSession === 'object'
+          ? loadedSettings.alphaSession
+          : null,
+    };
     if (!this.settings.downloadDir) {
       this.settings.downloadDir = defaultDownloadDir;
     }
@@ -121,7 +135,11 @@ export class AppStore {
   }
 
   getSettings(): AppSettings {
-    return { ...this.settings };
+    return {
+      ...this.settings,
+      lazerImportedSids: [...this.settings.lazerImportedSids],
+      alphaSession: this.settings.alphaSession ? { ...this.settings.alphaSession } : null,
+    };
   }
 
   updateSettings(patch: Partial<AppSettings>): AppSettings {
@@ -130,9 +148,21 @@ export class AppStore {
       ...patch,
     };
     next.concurrency = Math.max(1, Math.min(5, Math.round(Number(next.concurrency) || 3)));
+    if (Array.isArray(next.lazerImportedSids)) {
+      next.lazerImportedSids = [
+        ...new Set(next.lazerImportedSids.map(Number).filter((n) => Number.isFinite(n) && n > 0)),
+      ];
+    }
     this.settings = next;
     atomicWriteJson(this.settingsPath, this.settings);
     return this.getSettings();
+  }
+
+  recordLazerImportedSid(sid: number): void {
+    if (!Number.isFinite(sid) || sid <= 0) return;
+    if (this.settings.lazerImportedSids.includes(sid)) return;
+    this.settings.lazerImportedSids = [...this.settings.lazerImportedSids, sid];
+    atomicWriteJson(this.settingsPath, this.settings);
   }
 
   getTagStore(): UserTagStore {

@@ -7,8 +7,13 @@ export type MapStatus =
   | 'wip'
   | 'graveyard';
 
+export type ClientType = 'stable' | 'lazer';
 export type PatternCategory = 'rice' | 'hb' | 'ln';
-export type ImportMode = 'extract_to_songs' | 'save_osz_to_songs' | 'save_osz_to_dir';
+export type ImportMode =
+  | 'save_osz_to_songs'
+  | 'extract_to_songs'
+  | 'save_osz_to_dir'
+  | 'lazer_auto_import';
 export type MirrorId = 'sayobot' | 'osudirect' | 'beatconnect';
 export type PackageVariant = 'novideo' | 'full' | 'mini';
 export type ThemeMode = 'light' | 'dark';
@@ -194,8 +199,11 @@ export interface UserTagStore {
 }
 
 export interface AppSettings {
+  clientType: ClientType;
   osuDir: string;
   songsDir: string;
+  lazerExePath: string;
+  lazerImportedSids: number[];
   downloadDir: string;
   importMode: ImportMode;
   preferredMirror: MirrorId;
@@ -203,6 +211,7 @@ export interface AppSettings {
   concurrency: number;
   theme: ThemeMode;
   alphaUsername: string;
+  alphaSession: AlphaOsuUserMeta | null;
   defaultKeyCount: number | null;
   skipOwnedOnBatch: boolean;
 }
@@ -257,9 +266,12 @@ export interface DownloadHistoryItem {
 }
 
 export interface LocalOsuStatus {
+  clientType: ClientType;
   detected: boolean;
   osuDir: string;
   songsDir: string;
+  lazerDetected: boolean;
+  lazerExePath: string;
   ownedCount: number;
   ownedSids: number[];
   lastScannedAt: number;
@@ -316,6 +328,7 @@ export interface OsuDesktopApi {
     get: () => Promise<AppSettings>;
     update: (patch: Partial<AppSettings>) => Promise<AppSettings>;
     pickDirectory: (title: string) => Promise<string | null>;
+    pickExecutable: (title: string) => Promise<string | null>;
   };
   localOsu: {
     getStatus: () => Promise<LocalOsuStatus>;
@@ -324,6 +337,7 @@ export interface OsuDesktopApi {
     openSongsFolder: () => Promise<void>;
     openDownloadFolder: () => Promise<void>;
     openPath: (targetPath: string) => Promise<void>;
+    importOszToLazer: (filePaths: string[]) => Promise<{ launched: number; error?: string }>;
     onOwnedUpdated: (cb: (status: LocalOsuStatus) => void) => () => void;
   };
   search: {
@@ -335,6 +349,7 @@ export interface OsuDesktopApi {
     hydrate: (sids: number[]) => Promise<BeatmapSetItem[]>;
   };
   alphaosu: {
+    getSession: () => Promise<AlphaOsuUserMeta | null>;
     login: (username: string) => Promise<AlphaOsuLoginResult>;
     logout: () => Promise<void>;
     getRecommendations: (params: AlphaOsuRecommendParams) => Promise<AlphaOsuRecommendResult>;

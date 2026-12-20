@@ -88,12 +88,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="local-status-row">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600 }}>
               <span className={`status-dot ${localStatus?.detected ? 'ok' : 'warn'}`} />
-              {localStatus?.detected ? '已连接 Songs' : '未配置 Songs'}
+              {localStatus?.clientType === 'lazer'
+                ? localStatus.lazerDetected
+                  ? 'osu!lazer 已就绪'
+                  : 'osu!lazer 模式'
+                : localStatus?.detected
+                  ? '已连接 Songs'
+                  : '未配置 Songs'}
             </span>
             <button
               type="button"
               className="btn btn-ghost btn-icon"
-              title="重新扫描本地 Songs 目录"
+              title="重新扫描本地曲库"
               onClick={onRescanSongs}
               disabled={scanning}
             >
@@ -101,9 +107,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
           <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }} className="tabular">
-            {localStatus?.detected
-              ? `本地已收录 ${localStatus.ownedCount.toLocaleString()} 套谱面`
-              : '将默认保存 .osz 到下载目录'}
+            {localStatus?.clientType === 'lazer'
+              ? `已追踪 ${localStatus.ownedCount.toLocaleString()} 套下载/导入谱面`
+              : localStatus?.detected
+                ? `本地已收录 ${localStatus.ownedCount.toLocaleString()} 套谱面`
+                : '将默认保存 .osz 到下载目录'}
           </div>
           {!localStatus?.detected && (
             <button
@@ -113,7 +121,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => onSelectTab('settings')}
             >
               <FolderSync size={13} />
-              配置 osu! 目录
+              {localStatus?.clientType === 'lazer' ? '配置 osu!lazer' : '配置 osu! 目录'}
             </button>
           )}
         </div>

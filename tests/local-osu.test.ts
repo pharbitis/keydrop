@@ -100,4 +100,18 @@ describe('LocalOsuService', () => {
     ).rejects.toThrow(/unsafe/i);
     expect(fs.existsSync(path.join(songsDir, 'evil.txt'))).toBe(false);
   });
+
+  it('tracks owned beatmaps in osu!lazer mode from downloadDir .osz files and imported sid history', async () => {
+    const dlDir = path.join(tmpDir, 'lazer-osz');
+    fs.mkdirSync(dlDir, { recursive: true });
+    fs.writeFileSync(path.join(dlDir, '347650 typeMARS - Triumph.osz'), Buffer.from('PK\x03\x04'));
+
+    const service = new LocalOsuService();
+    const status = await service.scanLazerLibrary(dlDir, [514461], 'C:\\fake\\osu!.exe');
+
+    expect(status.clientType).toBe('lazer');
+    expect(status.ownedCount).toBe(2);
+    expect(service.hasSid(347650)).toBe(true);
+    expect(service.hasSid(514461)).toBe(true);
+  });
 });

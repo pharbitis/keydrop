@@ -37,10 +37,13 @@ describe('AppStore', () => {
   it('initializes default settings and starter custom tags', () => {
     const store = new AppStore(tmpDir, path.join(tmpDir, 'downloads'));
     const settings = store.getSettings();
+    expect(settings.clientType).toBe('stable');
     expect(settings.concurrency).toBe(3);
     expect(settings.preferredMirror).toBe('sayobot');
     expect(settings.packageVariant).toBe('novideo');
     expect(settings.importMode).toBe('save_osz_to_songs');
+    expect(settings.alphaSession).toBeNull();
+    expect(settings.lazerImportedSids).toEqual([]);
     expect(settings.defaultKeyCount).toBe(4);
 
     const tagStore = store.getTagStore();
@@ -48,15 +51,27 @@ describe('AppStore', () => {
     expect(tagStore.tags.map((t) => t.name)).toContain('待刷PP');
   });
 
-  it('persists settings updates across instances', () => {
+  it('persists settings updates including alphaSession and lazerImportedSids across instances', () => {
     const store1 = new AppStore(tmpDir, path.join(tmpDir, 'downloads'));
-    store1.updateSettings({ theme: 'dark', concurrency: 4, alphaUsername: 'TestPlayer' });
+    store1.updateSettings({
+      theme: 'dark',
+      concurrency: 4,
+      alphaUsername: 'TestPlayer',
+      alphaSession: { username: 'TestPlayer', uid: '758406', keyCount: 4, gameMode: 3, defaultMods: ['NM'] },
+      clientType: 'lazer',
+      lazerExePath: 'C:\\Users\\Demo\\AppData\\Local\\osulazer\\current\\osu!.exe',
+    });
+    store1.recordLazerImportedSid(347650);
+    store1.recordLazerImportedSid(347650);
 
     const store2 = new AppStore(tmpDir, path.join(tmpDir, 'downloads'));
     const loaded = store2.getSettings();
     expect(loaded.theme).toBe('dark');
     expect(loaded.concurrency).toBe(4);
     expect(loaded.alphaUsername).toBe('TestPlayer');
+    expect(loaded.alphaSession?.uid).toBe('758406');
+    expect(loaded.clientType).toBe('lazer');
+    expect(loaded.lazerImportedSids).toEqual([347650]);
   });
 
   it('supports tag CRUD, annotations, batch tagging, and cascading tag deletion', () => {

@@ -1,8 +1,9 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
-import type { LocalOsuStatus } from '../../../shared/types';
+import type { ClientType, LocalOsuStatus } from '../../../shared/types';
 
 const FORBIDDEN_WIN_CHARS = /[<>:"/\\|?*\x00-\x1f]+/g;
 const LEADING_SID_RE = /^(\d{2,9})(?:\s+|$)/;
@@ -69,18 +70,64 @@ export function detectOsuInstallation(): { osuDir: string; songsDir: string } | 
   return null;
 }
 
+export function detectLazerInstallation(): { exePath: string; dataDir: string } | null {
+  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  const roamingAppData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+
+  const exeCandidates = [
+    path.join(localAppData, 'osulazer', 'current', 'osu!.exe'),
+    path.join(localAppData, 'osulazer', 'osu!.exe'),
+    path.join(localAppData, 'Programs', 'osulazer', 'osu!.exe'),
+    'C:\\osulazer\\current\\osu!.exe',
+    'D:\\osulazer\\current\\osu!.exe',
+  ];
+
+  const dataDir = path.join(roamingAppData, 'osu');
+  const foundExe = exeCandidates.find((p) => fs.existsSync(p));
+  if (foundExe) {
+    return { exePath: foundExe, dataDir: fs.existsSync(dataDir) ? dataDir : '' };
+  }
+  if (fs.existsSync(path.join(dataDir, 'client.realm'))) {
+    return { exePath: '', dataDir };
+  }
+  return null;
+}
+
+export function spawnOszInLazer(oszPath: string, lazerExePath?: string): void {
+  if (!oszPath || !fs.existsSync(oszPath)) {
+    throw new Error(`找不到 .osz 文件：${oszPath}`);
+  }
+  if (lazerExePath && fs.existsSync(lazerExePath)) {
+    const child = spawn(lazerExePath, [oszPath], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false,
+    });
+    child.unref();
+    return;
+  }
+  throw new Error('未配置有效的 osu!lazer 可执行文件路径');
+}
+
 export class LocalOsuService {
+  private clientType: ClientType = 'stable';
   private osuDir = '';
   private songsDir = '';
+  private lazerExePath = '';
   private ownedSids = new Set<number>();
   private ownedBids = new Set<number>();
   private lastScannedAt = 0;
 
   getStatus(): LocalOsuStatus {
+    const stableDetected = Boolean(this.songsDir && fs.existsSync(this.songsDir));
+    const lazerDetected = Boolean(this.lazerExePath && fs.existsSync(this.lazerExePath));
     return {
-      detected: Boolean(this.songsDir && fs.existsSync(this.songsDir)),
+      clientType: this.clientType,
+      detected: this.clientType === 'lazer' ? lazerDetected : stableDetected,
       osuDir: this.osuDir,
       songsDir: this.songsDir,
+      lazerDetected,
+      lazerExePath: this.lazerExePath,
       ownedCount: this.ownedSids.size,
       ownedSids: [...this.ownedSids],
       lastScannedAt: this.lastScannedAt,
@@ -103,6 +150,7 @@ export class LocalOsuService {
   }
 
   async scanSongsDir(songsDir: string, osuDir = ''): Promise<LocalOsuStatus> {
+    this.clientType = 'stable';
     this.songsDir = songsDir;
     this.osuDir = osuDir || (songsDir ? path.dirname(songsDir) : '');
     this.ownedSids.clear();
@@ -128,6 +176,36 @@ export class LocalOsuService {
         const prefix = entry.name.match(LEADING_SID_RE);
         if (prefix) {
           this.ownedSids.add(Number(prefix[1]));
+        }
+      }
+    }
+
+    this.lastScannedAt = Date.now();
+    return this.getStatus();
+  }
+
+  async scanLazerLibrary(
+    downloadDir: string,
+    importedSids: number[],
+    lazerExePath: string
+  ): Promise<LocalOsuStatus> {
+    this.clientType = 'lazer';
+    this.lazerExePath = lazerExePath;
+    this.ownedSids.clear();
+    this.ownedBids.clear();
+
+    for (const sid of importedSids) {
+      if (Number.isFinite(sid) && sid > 0) this.ownedSids.add(sid);
+    }
+
+    if (downloadDir && fs.existsSync(downloadDir)) {
+      const entries = await fs.promises.readdir(downloadDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isFile() && entry.name.toLowerCase().endsWith('.osz')) {
+          const prefix = entry.name.match(LEADING_SID_RE);
+          if (prefix) {
+            this.ownedSids.add(Number(prefix[1]));
+          }
         }
       }
     }

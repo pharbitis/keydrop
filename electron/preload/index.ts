@@ -16,6 +16,7 @@ const api: OsuDesktopApi = {
     get: () => ipcRenderer.invoke('settings:get'),
     update: (patch: Partial<AppSettings>) => ipcRenderer.invoke('settings:update', patch),
     pickDirectory: (title: string) => ipcRenderer.invoke('settings:pickDirectory', title),
+    pickExecutable: (title: string) => ipcRenderer.invoke('settings:pickExecutable', title),
   },
   localOsu: {
     getStatus: () => ipcRenderer.invoke('localOsu:getStatus'),
@@ -24,6 +25,8 @@ const api: OsuDesktopApi = {
     openSongsFolder: () => ipcRenderer.invoke('localOsu:openSongsFolder'),
     openDownloadFolder: () => ipcRenderer.invoke('localOsu:openDownloadFolder'),
     openPath: (targetPath: string) => ipcRenderer.invoke('localOsu:openPath', targetPath),
+    importOszToLazer: (filePaths: string[]) =>
+      ipcRenderer.invoke('localOsu:importOszToLazer', filePaths),
     onOwnedUpdated: (cb: (status: LocalOsuStatus) => void) => {
       const listener = (_evt: Electron.IpcRendererEvent, status: LocalOsuStatus) => cb(status);
       ipcRenderer.on('localOsu:ownedUpdated', listener);
@@ -39,6 +42,7 @@ const api: OsuDesktopApi = {
     hydrate: (sids: number[]) => ipcRenderer.invoke('curated:hydrate', sids),
   },
   alphaosu: {
+    getSession: () => ipcRenderer.invoke('alphaosu:getSession'),
     login: (username: string) => ipcRenderer.invoke('alphaosu:login', username),
     logout: () => ipcRenderer.invoke('alphaosu:logout'),
     getRecommendations: (params: AlphaOsuRecommendParams) =>

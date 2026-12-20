@@ -135,4 +135,56 @@ describe('AlphaOsuService', () => {
     expect(loginRes.rankRestricted).toBe(true);
     expect(loginRes.message).toContain('段位精选库');
   });
+
+  it('restores persisted session without re-logging in and auto-reauths if uid expires', async () => {
+    let loginCalls = 0;
+    let recCalls = 0;
+
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+
+      if (url.endsWith('/api/v1/login')) {
+        loginCalls++;
+        return new Response(
+          JSON.stringify({
+            success: true,
+            code: 200,
+            data: { uid: '999888', keyCount: 4, gameMode: 3, mod: ['NM'] },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (url.includes('/api/v1/self/maps/recommend')) {
+        recCalls++;
+        if (headers.get('uid') === 'stale_uid') {
+          return new Response(
+            JSON.stringify({ success: false, code: 10403, message: 'invalid uid' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            success: true,
+            code: 200,
+            data: { total: 1, list: [] },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      return new Response('{}', { status: 404 });
+    };
+
+    const svc = new AlphaOsuService(fakeFetch);
+    svc.restoreSession({ username: 'SavedPlayer', uid: 'stale_uid', keyCount: 4, gameMode: 3 });
+    expect(svc.getCurrentUser()?.username).toBe('SavedPlayer');
+
+    const res = await svc.getRecommendations({ keyCount: [4] });
+    expect(res.success).toBe(true);
+    expect(loginCalls).toBe(1);
+    expect(recCalls).toBe(2);
+    expect(svc.getCurrentUser()?.uid).toBe('999888');
+  });
 });

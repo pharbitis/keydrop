@@ -8,20 +8,24 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { DownloadHistoryItem, DownloadTask } from '@shared/types';
+import type { ClientType, DownloadHistoryItem, DownloadTask } from '@shared/types';
 import { formatBytes, formatSpeed } from '../utils/format';
 
 interface DownloadDrawerProps {
   tasks: DownloadTask[];
   history: DownloadHistoryItem[];
   open: boolean;
+  clientType: ClientType;
   onToggleOpen: () => void;
+  onDrawerMouseEnter: () => void;
+  onDrawerMouseLeave: () => void;
   onCancel: (id: string) => void;
   onRetry: (id: string) => void;
   onRetryAllFailed: () => void;
   onClearCompleted: () => void;
   onOpenFolder: () => void;
   onOpenTaskPath: (targetPath: string) => void;
+  onImportAllToLazer: (paths: string[]) => void;
 }
 
 const MIRROR_LABEL: Record<string, string> = {
@@ -34,13 +38,17 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
   tasks,
   history,
   open,
+  clientType,
   onToggleOpen,
+  onDrawerMouseEnter,
+  onDrawerMouseLeave,
   onCancel,
   onRetry,
   onRetryAllFailed,
   onClearCompleted,
   onOpenFolder,
   onOpenTaskPath,
+  onImportAllToLazer,
 }) => {
   const [tab, setTab] = useState<'queue' | 'history'>('queue');
 
@@ -52,12 +60,19 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
       t.status === 'importing'
   );
   const failedCount = tasks.filter((t) => t.status === 'failed').length;
+  const completedOszPaths = tasks
+    .filter((t) => t.status === 'completed' && t.targetPath?.toLowerCase().endsWith('.osz'))
+    .map((t) => t.targetPath!);
   const totalSpeed = activeTasks.reduce((sum, t) => sum + (t.speedBytesPerSec || 0), 0);
 
   return (
     <>
       {open && (
-        <div className="dl-drawer">
+        <div
+          className="dl-drawer"
+          onMouseEnter={onDrawerMouseEnter}
+          onMouseLeave={onDrawerMouseLeave}
+        >
           <div className="dl-drawer-header">
             <div className="seg-tabs">
               <button
@@ -113,6 +128,15 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
                     进行中 {activeTasks.length} · 失败 {failedCount}
                   </span>
                   <div style={{ display: 'flex', gap: 6 }}>
+                    {clientType === 'lazer' && completedOszPaths.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => onImportAllToLazer(completedOszPaths)}
+                      >
+                        导入 lazer ({completedOszPaths.length})
+                      </button>
+                    )}
                     {failedCount > 0 && (
                       <button
                         type="button"
@@ -173,9 +197,11 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
                               {task.status === 'verifying' && '校验 .osz 完整性...'}
                               {task.status === 'importing' && '正在导入本地目录...'}
                               {task.status === 'completed' &&
-                                (task.targetPath?.toLowerCase().endsWith('.osz')
-                                  ? '已下载 .osz（进入选歌界面或按 F5 自动导入）'
-                                  : '已完成并解压（游戏内按 F5 刷新）')}
+                                (clientType === 'lazer'
+                                  ? '已下载 .osz（已唤起或可点上方导入 osu!lazer）'
+                                  : task.targetPath?.toLowerCase().endsWith('.osz')
+                                    ? '已下载 .osz（进入选歌界面或按 F5 自动导入）'
+                                    : '已完成并解压（游戏内按 F5 刷新）')}
                               {task.status === 'cancelled' && '已取消'}
                               {task.status === 'failed' && (task.error || '下载失败')}
                             </div>

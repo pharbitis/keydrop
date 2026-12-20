@@ -12,7 +12,12 @@ import type {
 import type { AlphaOsuService } from './services/alphaosu';
 import type { CuratedLibraryService } from './services/curated-library';
 import type { DownloadManager } from './services/download-manager';
-import { detectOsuInstallation, type LocalOsuService } from './services/local-osu';
+import {
+  detectLazerInstallation,
+  detectOsuInstallation,
+  spawnOszInLazer,
+  type LocalOsuService,
+} from './services/local-osu';
 import type { OsuSearchService } from './services/osu-search';
 import type { AppStore } from './services/store';
 
@@ -46,8 +51,23 @@ export function registerIpcHandlers(services: IpcServices): void {
   ipcMain.handle('settings:update', async (_evt, patch: Partial<AppSettings>) => {
     const prev = store.getSettings();
     const next = store.updateSettings(patch);
-    if (patch.songsDir !== undefined && patch.songsDir !== prev.songsDir) {
-      const status = await localOsu.scanSongsDir(next.songsDir, next.osuDir);
+    const modeChanged =
+      patch.clientType !== undefined && patch.clientType !== prev.clientType;
+    const stableDirChanged =
+      patch.songsDir !== undefined && patch.songsDir !== prev.songsDir;
+    const lazerChanged =
+      (patch.lazerExePath !== undefined && patch.lazerExePath !== prev.lazerExePath) ||
+      (patch.downloadDir !== undefined && patch.downloadDir !== prev.downloadDir);
+
+    if (modeChanged || stableDirChanged || lazerChanged) {
+      const status =
+        next.clientType === 'lazer'
+          ? await localOsu.scanLazerLibrary(
+              next.downloadDir,
+              next.lazerImportedSids,
+              next.lazerExePath
+            )
+          : await localOsu.scanSongsDir(next.songsDir, next.osuDir);
       broadcastToRenderer(getWindow, 'localOsu:ownedUpdated', status);
     }
     return next;
@@ -63,17 +83,51 @@ export function registerIpcHandlers(services: IpcServices): void {
     return res.filePaths[0];
   });
 
+  ipcMain.handle('settings:pickExecutable', async (_evt, title: string) => {
+    const win = getWindow();
+    const res = await dialog.showOpenDialog(win ?? undefined!, {
+      title: title || '选择 osu!lazer 可执行文件 (osu!.exe)',
+      filters: [{ name: 'Executable', extensions: ['exe', 'app', 'AppImage'] }],
+      properties: ['openFile'],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    return res.filePaths[0];
+  });
+
   // Local osu!
   ipcMain.handle('localOsu:getStatus', () => localOsu.getStatus());
 
   ipcMain.handle('localOsu:rescan', async () => {
     const settings = store.getSettings();
-    const status = await localOsu.scanSongsDir(settings.songsDir, settings.osuDir);
+    const status =
+      settings.clientType === 'lazer'
+        ? await localOsu.scanLazerLibrary(
+            settings.downloadDir,
+            settings.lazerImportedSids,
+            settings.lazerExePath
+          )
+        : await localOsu.scanSongsDir(settings.songsDir, settings.osuDir);
     broadcastToRenderer(getWindow, 'localOsu:ownedUpdated', status);
     return status;
   });
 
   ipcMain.handle('localOsu:autoDetect', async () => {
+    const settings = store.getSettings();
+    if (settings.clientType === 'lazer') {
+      const foundLazer = detectLazerInstallation();
+      if (foundLazer?.exePath) {
+        const next = store.updateSettings({ lazerExePath: foundLazer.exePath });
+        const status = await localOsu.scanLazerLibrary(
+          next.downloadDir,
+          next.lazerImportedSids,
+          next.lazerExePath
+        );
+        broadcastToRenderer(getWindow, 'localOsu:ownedUpdated', status);
+        return status;
+      }
+      return localOsu.getStatus();
+    }
+
     const found = detectOsuInstallation();
     if (found) {
       store.updateSettings({ osuDir: found.osuDir, songsDir: found.songsDir });
@@ -82,6 +136,32 @@ export function registerIpcHandlers(services: IpcServices): void {
       return status;
     }
     return localOsu.getStatus();
+  });
+
+  ipcMain.handle('localOsu:importOszToLazer', async (_evt, filePaths: string[]) => {
+    const settings = store.getSettings();
+    let launched = 0;
+    try {
+      for (const fp of filePaths) {
+        if (!fp || !fs.existsSync(fp)) continue;
+        if (settings.lazerExePath && fs.existsSync(settings.lazerExePath)) {
+          spawnOszInLazer(fp, settings.lazerExePath);
+        } else {
+          const errMsg = await shell.openPath(fp);
+          if (errMsg) throw new Error(errMsg);
+        }
+        launched++;
+        if (filePaths.length > 1) {
+          await new Promise((r) => setTimeout(r, 450));
+        }
+      }
+      return { launched };
+    } catch (err) {
+      return {
+        launched,
+        error: err instanceof Error ? err.message : '唤起 osu!lazer 导入失败',
+      };
+    }
   });
 
   ipcMain.handle('localOsu:openSongsFolder', async () => {
@@ -130,17 +210,22 @@ export function registerIpcHandlers(services: IpcServices): void {
   ipcMain.handle('curated:hydrate', async (_evt, sids: number[]) => curated.hydrateSids(sids));
 
   // AlphaOsu
+  ipcMain.handle('alphaosu:getSession', () => alphaosu.getCurrentUser());
+
   ipcMain.handle('alphaosu:login', async (_evt, username: string) => {
     const res = await alphaosu.login(username);
     if (res.success && res.user) {
-      store.updateSettings({ alphaUsername: res.user.username });
+      store.updateSettings({
+        alphaUsername: res.user.username,
+        alphaSession: res.user,
+      });
     }
     return res;
   });
 
   ipcMain.handle('alphaosu:logout', () => {
     alphaosu.logout();
-    store.updateSettings({ alphaUsername: '' });
+    store.updateSettings({ alphaUsername: '', alphaSession: null });
   });
 
   ipcMain.handle('alphaosu:getRecommendations', async (_evt, params: AlphaOsuRecommendParams) => {

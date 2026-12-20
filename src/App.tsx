@@ -46,6 +46,53 @@ export const App: React.FC = () => {
   const [tasks, setTasks] = useState<DownloadTask[]>([]);
   const [history, setHistory] = useState<DownloadHistoryItem[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const drawerPinnedRef = useRef(false);
+  const drawerAutoHideRef = useRef<number | null>(null);
+
+  const clearDrawerAutoHide = useCallback(() => {
+    if (drawerAutoHideRef.current) {
+      window.clearTimeout(drawerAutoHideRef.current);
+      drawerAutoHideRef.current = null;
+    }
+  }, []);
+
+  const flashDrawerTemporarily = useCallback(
+    (delayMs = 3500) => {
+      setDrawerOpen(true);
+      if (drawerPinnedRef.current) return;
+      clearDrawerAutoHide();
+      drawerAutoHideRef.current = window.setTimeout(() => {
+        if (!drawerPinnedRef.current) {
+          setDrawerOpen(false);
+        }
+        drawerAutoHideRef.current = null;
+      }, delayMs);
+    },
+    [clearDrawerAutoHide]
+  );
+
+  const handleToggleDrawerManual = useCallback(() => {
+    clearDrawerAutoHide();
+    setDrawerOpen((prev) => {
+      const next = !prev;
+      drawerPinnedRef.current = next;
+      return next;
+    });
+  }, [clearDrawerAutoHide]);
+
+  const handleDrawerMouseEnter = useCallback(() => {
+    clearDrawerAutoHide();
+  }, [clearDrawerAutoHide]);
+
+  const handleDrawerMouseLeave = useCallback(() => {
+    if (!drawerPinnedRef.current) {
+      clearDrawerAutoHide();
+      drawerAutoHideRef.current = window.setTimeout(() => {
+        if (!drawerPinnedRef.current) setDrawerOpen(false);
+        drawerAutoHideRef.current = null;
+      }, 1800);
+    }
+  }, [clearDrawerAutoHide]);
 
   // Selection, modal, toast
   const [selectedSids, setSelectedSids] = useState<Set<number>>(new Set());
@@ -81,13 +128,14 @@ export const App: React.FC = () => {
   useEffect(() => {
     let alive = true;
     (async () => {
-      const [s, loc, curated, tags, queue, hist] = await Promise.all([
+      const [s, loc, curated, tags, queue, hist, savedSession] = await Promise.all([
         window.osuApi.settings.get(),
         window.osuApi.localOsu.getStatus(),
         window.osuApi.curated.list(),
         window.osuApi.tags.getStore(),
         window.osuApi.downloads.getQueue(),
         window.osuApi.downloads.getHistory(),
+        window.osuApi.alphaosu.getSession(),
       ]);
       if (!alive) return;
       setSettings(s);
@@ -99,6 +147,39 @@ export const App: React.FC = () => {
       setTagStore(tags);
       setTasks(queue);
       setHistory(hist);
+
+      // Auto-restore persisted AlphaOsu session (or silently login legacy saved username)
+      let activeUser = savedSession;
+      if (!activeUser && s.alphaUsername?.trim()) {
+        const autoLogin = await window.osuApi.alphaosu.login(s.alphaUsername.trim());
+        if (alive && autoLogin.success && autoLogin.user) {
+          activeUser = autoLogin.user;
+        }
+      }
+      if (alive && activeUser) {
+        setAlphaUser(activeUser);
+        const preferredKeys = activeUser.keyCount ? [activeUser.keyCount] : [4];
+        setAlphaLoading(true);
+        try {
+          const recRes = await window.osuApi.alphaosu.getRecommendations({
+            minStars: 0,
+            maxStars: 15,
+            minPassPercent: 20,
+            keyCount: preferredKeys,
+            mods: activeUser.defaultMods,
+            page: 1,
+            pageSize: 24,
+          });
+          if (alive && recRes.success) {
+            setAlphaItems(recRes.items);
+            setAlphaTotal(recRes.total);
+            setAlphaPage(1);
+            registerItems(recRes.items);
+          }
+        } finally {
+          if (alive) setAlphaLoading(false);
+        }
+      }
     })();
 
     const offQueue = window.osuApi.downloads.onQueueUpdated((nextTasks) => {
@@ -114,10 +195,11 @@ export const App: React.FC = () => {
 
     return () => {
       alive = false;
+      clearDrawerAutoHide();
       offQueue();
       offOwned();
     };
-  }, [registerItems]);
+  }, [registerItems, clearDrawerAutoHide]);
 
   const hydratedCurated = useMemo(
     () =>
@@ -178,13 +260,13 @@ export const App: React.FC = () => {
         { skipOwned: false }
       );
       if (res.added > 0) {
-        setDrawerOpen(true);
+        flashDrawerTemporarily(3500);
         showToast(`已加入下载队列：${item.title}`);
       } else {
         showToast('该谱面已在下载队列中');
       }
     },
-    [registerItems, showToast]
+    [registerItems, flashDrawerTemporarily, showToast]
   );
 
   const handleDownloadMany = useCallback(
@@ -205,14 +287,14 @@ export const App: React.FC = () => {
         { skipOwned: settings?.skipOwnedOnBatch ?? true }
       );
       if (res.added > 0) {
-        setDrawerOpen(true);
+        flashDrawerTemporarily(3500);
       }
       const parts = [`已加入 ${res.added} 套谱面`];
       if (res.skippedOwned > 0) parts.push(`跳过已拥有 ${res.skippedOwned}`);
       if (res.skippedDuplicate > 0) parts.push(`已在队列 ${res.skippedDuplicate}`);
       showToast(parts.join(' · '));
     },
-    [registerItems, settings?.skipOwnedOnBatch, showToast]
+    [registerItems, settings?.skipOwnedOnBatch, flashDrawerTemporarily, showToast]
   );
 
   const handleBatchDownloadSelected = useCallback(() => {
@@ -381,11 +463,19 @@ export const App: React.FC = () => {
     setLocalStatus(status);
     const s = await window.osuApi.settings.get();
     setSettings(s);
-    showToast(
-      status.detected
-        ? `已自动定位 osu! Songs（${status.ownedCount} 套谱面）`
-        : '未在默认路径找到 osu!，请手动选择 Songs 目录'
-    );
+    if (s.clientType === 'lazer') {
+      showToast(
+        status.lazerDetected
+          ? `已自动定位 osu!lazer：${status.lazerExePath}`
+          : '未在默认路径找到 osu!lazer，请手动选择 osu!.exe'
+      );
+    } else {
+      showToast(
+        status.detected
+          ? `已自动定位 osu! Songs（${status.ownedCount} 套谱面）`
+          : '未在默认路径找到 osu!，请手动选择 Songs 目录'
+      );
+    }
   }, [showToast]);
 
   const handleExportTags = useCallback(async () => {
@@ -535,6 +625,15 @@ export const App: React.FC = () => {
                 showToast('已更新 Songs 目录并完成扫描');
               }
             }}
+            onPickLazerExe={async () => {
+              const picked = await window.osuApi.settings.pickExecutable(
+                '选择 osu!lazer 可执行文件 (osu!.exe)'
+              );
+              if (picked) {
+                await handleUpdateSettings({ lazerExePath: picked });
+                showToast('已设置 osu!lazer 客户端路径');
+              }
+            }}
             onPickDownloadDir={async () => {
               const picked = await window.osuApi.settings.pickDirectory('选择 .osz 默认下载目录');
               if (picked) {
@@ -563,19 +662,34 @@ export const App: React.FC = () => {
         tasks={tasks}
         history={history}
         open={drawerOpen}
-        onToggleOpen={() => setDrawerOpen((v) => !v)}
+        clientType={settings.clientType}
+        onToggleOpen={handleToggleDrawerManual}
+        onDrawerMouseEnter={handleDrawerMouseEnter}
+        onDrawerMouseLeave={handleDrawerMouseLeave}
         onCancel={(id) => void window.osuApi.downloads.cancel(id)}
         onRetry={(id) => void window.osuApi.downloads.retry(id)}
         onRetryAllFailed={() => void window.osuApi.downloads.retryAllFailed()}
         onClearCompleted={() => void window.osuApi.downloads.clearCompleted()}
         onOpenFolder={() => {
-          if (settings.importMode !== 'save_osz_to_dir' && settings.songsDir) {
+          if (
+            settings.clientType === 'stable' &&
+            settings.importMode !== 'save_osz_to_dir' &&
+            settings.songsDir
+          ) {
             void window.osuApi.localOsu.openSongsFolder();
           } else {
             void window.osuApi.localOsu.openDownloadFolder();
           }
         }}
         onOpenTaskPath={(p) => void window.osuApi.localOsu.openPath(p)}
+        onImportAllToLazer={async (paths) => {
+          const res = await window.osuApi.localOsu.importOszToLazer(paths);
+          if (res.error) {
+            showToast(`导入 lazer 出错：${res.error}`);
+          } else {
+            showToast(`已向 osu!lazer 发送 ${res.launched} 个 .osz 导入请求`);
+          }
+        }}
       />
 
       {taggingItem && (
