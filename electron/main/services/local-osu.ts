@@ -93,7 +93,7 @@ export function detectLazerInstallation(): { exePath: string; dataDir: string } 
   return null;
 }
 
-export function spawnOszInLazer(oszPath: string, lazerExePath?: string): void {
+export async function spawnOszInLazer(oszPath: string, lazerExePath?: string): Promise<void> {
   if (!oszPath || !fs.existsSync(oszPath)) {
     throw new Error(`找不到 .osz 文件：${oszPath}`);
   }
@@ -102,6 +102,10 @@ export function spawnOszInLazer(oszPath: string, lazerExePath?: string): void {
       detached: true,
       stdio: 'ignore',
       windowsHide: false,
+    });
+    await new Promise<void>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('spawn', resolve);
     });
     child.unref();
     return;
@@ -185,7 +189,7 @@ export class LocalOsuService {
   }
 
   async scanLazerLibrary(
-    downloadDir: string,
+    _downloadDir: string,
     importedSids: number[],
     lazerExePath: string
   ): Promise<LocalOsuStatus> {
@@ -198,18 +202,7 @@ export class LocalOsuService {
       if (Number.isFinite(sid) && sid > 0) this.ownedSids.add(sid);
     }
 
-    if (downloadDir && fs.existsSync(downloadDir)) {
-      const entries = await fs.promises.readdir(downloadDir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (entry.isFile() && entry.name.toLowerCase().endsWith('.osz')) {
-          const prefix = entry.name.match(LEADING_SID_RE);
-          if (prefix) {
-            this.ownedSids.add(Number(prefix[1]));
-          }
-        }
-      }
-    }
-
+    // An .osz in the staging directory does not prove that lazer imported it.
     this.lastScannedAt = Date.now();
     return this.getStatus();
   }

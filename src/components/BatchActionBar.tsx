@@ -1,9 +1,11 @@
+import { useLocale } from '../i18n';
 import React, { useState } from 'react';
 import { Download, Tag, X } from 'lucide-react';
 import type { CustomTag } from '@shared/types';
 
 interface BatchActionBarProps {
   selectedCount: number;
+  setCount: number;
   unownedSelectedCount: number;
   customTags: CustomTag[];
   onBatchDownload: () => void;
@@ -13,12 +15,14 @@ interface BatchActionBarProps {
 
 export const BatchActionBar: React.FC<BatchActionBarProps> = ({
   selectedCount,
+  setCount,
   unownedSelectedCount,
   customTags,
   onBatchDownload,
   onBatchAddTag,
   onClearSelection,
 }) => {
+  const { t, tagName } = useLocale();
   const [showTags, setShowTags] = useState(false);
 
   if (selectedCount === 0) return null;
@@ -26,10 +30,10 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = ({
   return (
     <div className="batch-bar">
       <span style={{ fontSize: 12.5, fontWeight: 600 }} className="tabular">
-        已选 {selectedCount} 张
-        {unownedSelectedCount < selectedCount && (
+        {t(`已选 ${selectedCount} 条 · ${setCount} 个曲包`, `${selectedCount} selected · ${setCount} sets`)}
+        {unownedSelectedCount < setCount && (
           <span style={{ opacity: 0.72, fontWeight: 400 }}>
-            （未拥有 {unownedSelectedCount}）
+            {t(`（未拥有 ${unownedSelectedCount}）`, ` (${unownedSelectedCount} missing)`)}
           </span>
         )}
       </span>
@@ -41,7 +45,7 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = ({
           onClick={() => setShowTags((v) => !v)}
         >
           <Tag size={13} />
-          批量打 Tag
+          {t('批量打 Tag', 'Tag selected')}
         </button>
 
         {showTags && (
@@ -81,7 +85,7 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = ({
                     background: tag.color,
                   }}
                 />
-                {tag.name}
+                {tagName(tag)}
               </button>
             ))}
           </div>
@@ -90,7 +94,7 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = ({
 
       <button type="button" className="btn btn-primary btn-sm" onClick={onBatchDownload}>
         <Download size={13} />
-        批量下载
+        {t('批量下载', 'Download')}
       </button>
 
       <button
@@ -98,7 +102,7 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = ({
         className="btn btn-ghost btn-icon"
         style={{ color: 'inherit' }}
         onClick={onClearSelection}
-        title="清空选择"
+        title={t('清空选择', 'Clear selection')}
       >
         <X size={14} />
       </button>

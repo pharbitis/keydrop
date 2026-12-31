@@ -30,7 +30,7 @@ async function createMainWindow(store: AppStore): Promise<BrowserWindow> {
     show: false,
     autoHideMenuBar: true,
     backgroundColor: settings.theme === 'dark' ? '#0d1017' : '#f5f6f8',
-    title: 'KEYDROP — Osu!Mania 谱面下载器',
+    title: settings.language === 'en' ? 'KEYDROP — osu!mania downloader' : 'KEYDROP — Osu!Mania 谱面下载器',
     webPreferences: {
       preload: path.resolve(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -83,10 +83,11 @@ async function bootstrap(): Promise<void> {
   const downloads = new DownloadManager(store, localOsu, {
     lazerLauncher: async (oszPath) => {
       const curSettings = store.getSettings();
-      if (curSettings.lazerExePath && fs.existsSync(curSettings.lazerExePath)) {
-        spawnOszInLazer(oszPath, curSettings.lazerExePath);
+      if (curSettings.lazerExePath) {
+        await spawnOszInLazer(oszPath, curSettings.lazerExePath);
       } else {
-        await shell.openPath(oszPath);
+        const error = await shell.openPath(oszPath);
+        if (error) throw new Error(error);
       }
     },
     onQueueUpdated: (tasks) => {

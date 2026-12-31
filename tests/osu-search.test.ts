@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { AppStore } from '../electron/main/services/store';
 import { OsuSearchService } from '../electron/main/services/osu-search';
+import { beatmapSelectionId, downloadSets, selectBeatmaps } from '../shared/beatmap-selection';
+import { buildTagSnapshot } from '../src/utils/format';
 
 describe('OsuSearchService', () => {
   let tmpDir: string;
@@ -118,6 +120,31 @@ describe('OsuSearchService', () => {
     expect(store.getCachedSid(767046)).toBe(347650);
   });
 
+  it('keeps sparse pages reachable, including an empty first page, without skipping dense matches', async () => {
+    const rows = Array.from({ length: 85 }, (_, idx) => ({
+      id: idx + 1,
+      beatmaps: [{ id: idx + 101, mode: 'mania', cs: idx === 21 || idx === 39 || idx >= 42 ? 7 : 4 }],
+    }));
+    const svc = new OsuSearchService(store, async (input) => {
+      const query = new URL(String(input)).searchParams;
+      const start = Number(query.get('offset'));
+      return Response.json(rows.slice(start, start + Number(query.get('amount'))));
+    });
+    const query = { query: '', keys: 7, limit: 10 };
+    const empty = await svc.search(query);
+    expect(empty).toMatchObject({ items: [], hasMore: true, nextOffset: 20 });
+    const sparse = await svc.search({ ...query, offset: empty.nextOffset });
+    expect(sparse.items.map((item) => item.sid)).toEqual([22, 40]);
+    expect(sparse.nextOffset).toBe(40);
+    const found: number[] = [];
+    let page = sparse;
+    while (page.hasMore && found.length < 60) {
+      page = await svc.search({ ...query, offset: page.nextOffset, source: page.source });
+      found.push(...page.items.map((item) => item.sid));
+    }
+    expect(found).toEqual(Array.from({length: 43}, (_, i) => 43 + i));
+  });
+
   it('falls back to Sayobot when osu.direct fails', async () => {
     const fakeFetch: typeof fetch = async (input) => {
       const url = String(input);
@@ -177,6 +204,29 @@ describe('OsuSearchService', () => {
     expect(res.items[0].sid).toBe(347650);
   });
 
+  it('continues with the fallback provider at its actual page size even if all sets were filtered', async () => {
+    const offsets: number[] = [];
+    const svc = new OsuSearchService(store, async (input, options) => {
+      const url = String(input);
+      if (url.includes('osu.direct')) throw new Error('Unexpected provider');
+      if (url.endsWith('?post')) {
+        const { offset, limit } = JSON.parse(String(options?.body));
+        offsets.push(offset);
+        const data = Array.from({ length: offset ? 1 : limit }, (_, i) => ({ sid: offset + i + 1 }));
+        return Response.json({ data });
+      }
+      const sid = Number(new URL(url).searchParams.get('K'));
+      return Response.json({ data: { sid, bid_data: [{ bid: sid + 200, mode: 3, CS: sid === 31 ? 7 : 4 }] } });
+    });
+    const params = { query: '', keys: 7, source: 'sayobot' as const, limit: 50 };
+    const page = await svc.search(params);
+    expect(page).toMatchObject({ items: [], hasMore: true, nextOffset: 30 });
+    const last = await svc.search({ ...params, offset: page.nextOffset });
+    expect(last.hasMore).toBe(false);
+    expect(last.items.map(item => item.sid)).toEqual([31]);
+    expect(offsets).toEqual([0, 30]);
+  });
+
   it('resolves bid and sid lists via Sayobot and caches them', async () => {
     const fakeFetch: typeof fetch = async (input) => {
       const url = String(input);
@@ -221,6 +271,12 @@ describe('OsuSearchService', () => {
     const resolved = await svc.resolveByIds([{ kind: 'bid', id: 767046, rawLine: '767046' }]);
     expect(resolved).toHaveLength(1);
     expect(resolved[0].item?.sid).toBe(347650);
+    const item = resolved[0].item!;
+    const selected = selectBeatmaps(new Map(), [item], true);
+    expect([...selected.keys()]).toEqual(['bid:767046:NM']);
+    expect(downloadSets([...selected.values()]).map((x) => x.sid)).toEqual([347650]);
+    const updated = store.batchAddTag('tag_pp', [...selected.values()].map(buildTagSnapshot));
+    expect(updated.annotations[beatmapSelectionId(item)].snapshot.practice?.version).toBe('Regret');
     expect(store.getCachedBeatmapSet(347650)?.title).toBe('Triumph & Regret');
   });
 });

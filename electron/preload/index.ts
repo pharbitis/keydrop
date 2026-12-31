@@ -73,6 +73,7 @@ const api: OsuDesktopApi = {
       ipcRenderer.invoke('downloads:enqueue', items, options),
     cancel: (taskId: string) => ipcRenderer.invoke('downloads:cancel', taskId),
     retry: (taskId: string) => ipcRenderer.invoke('downloads:retry', taskId),
+    confirmLazerImport: (taskId: string) => ipcRenderer.invoke('downloads:confirmLazerImport', taskId),
     retryAllFailed: () => ipcRenderer.invoke('downloads:retryAllFailed'),
     clearCompleted: () => ipcRenderer.invoke('downloads:clearCompleted'),
     onQueueUpdated: (cb: (tasks: DownloadTask[]) => void) => {

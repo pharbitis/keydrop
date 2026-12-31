@@ -1,3 +1,4 @@
+import { useLocale } from '../../i18n';
 import React, { useMemo, useState } from 'react';
 import {
   CheckSquare,
@@ -18,11 +19,13 @@ import type {
   DownloadTask,
   PatternCategory,
 } from '@shared/types';
+import { beatmapSelectionId, downloadSets } from '@shared/beatmap-selection';
 import { COMMUNITY_PATTERN_TAGS, TIER_META } from '../../utils/format';
 import { BeatmapCard, BeatmapTable } from '../BeatmapCard';
 
 interface RecommendViewProps {
   curatedItems: BeatmapSetItem[];
+  onHydrate: (sids: number[]) => Promise<void>;
   alphaUser: AlphaOsuUserMeta | null;
   alphaItems: BeatmapSetItem[];
   alphaTotal: number;
@@ -40,9 +43,9 @@ interface RecommendViewProps {
     mods?: string[];
     append?: boolean;
   }) => Promise<void>;
-  selectedSids: Set<number>;
-  onToggleSelect: (sid: number) => void;
-  onSelectMany: (sids: number[]) => void;
+  selection: ReadonlyMap<string, BeatmapSetItem>;
+  onToggleSelect: (item: BeatmapSetItem) => void;
+  onSelectMany: (items: BeatmapSetItem[]) => void;
   onDownloadOne: (item: BeatmapSetItem) => void;
   onDownloadMany: (items: BeatmapSetItem[]) => void;
   onOpenTagModal: (item: BeatmapSetItem) => void;
@@ -56,6 +59,7 @@ interface RecommendViewProps {
 
 export const RecommendView: React.FC<RecommendViewProps> = ({
   curatedItems,
+  onHydrate,
   alphaUser,
   alphaItems,
   alphaTotal,
@@ -66,7 +70,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
   onAlphaLogin,
   onAlphaLogout,
   onAlphaRefresh,
-  selectedSids,
+  selection,
   onToggleSelect,
   onSelectMany,
   onDownloadOne,
@@ -79,7 +83,9 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
   allCustomTags,
   taskBySid,
 }) => {
+  const { t, label, message } = useLocale();
   const [mode, setMode] = useState<'curated' | 'alpha'>('curated');
+  const [hydrating, setHydrating] = useState(false);
   const [tier, setTier] = useState<CuratedTier | 'all'>('dan_6_8');
   const [onlyPriority, setOnlyPriority] = useState(false);
   const [patternFilter, setPatternFilter] = useState<PatternCategory | 'all'>('all');
@@ -117,12 +123,13 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
         if (!allTags.some((t) => t.toLowerCase().includes(tagFilter.toLowerCase()))) return false;
       }
       if (kw) {
-        const hay = `${item.title} ${item.artist} ${item.creator} ${meta.note} ${meta.tags.join(' ')}`.toLowerCase();
+        const terms = [meta.patternType, ...meta.tags, meta.note];
+        const hay = [item.title, item.artist, item.creator, ...terms, ...terms.map(label)].join(' ').toLowerCase();
         if (!hay.includes(kw)) return false;
       }
       return true;
     });
-  }, [curatedItems, tier, onlyPriority, hideOwned, patternFilter, tagFilter, keyword]);
+  }, [curatedItems, tier, onlyPriority, hideOwned, patternFilter, tagFilter, keyword, label]);
 
   const displayedAlpha = useMemo(
     () => (hideOwned ? alphaItems.filter((i) => !i.owned) : alphaItems),
@@ -149,20 +156,35 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
     <div className="view-scroll">
       <div className="view-header">
         <div>
-          <h1 className="view-title">吃分推荐</h1>
+          <h1 className="view-title">{t('吃分推荐', 'PP Farm')}</h1>
           <p className="view-desc">
-            整合段位 PP 精选库与 AlphaOsu 实时推荐，按梯度、键型与吃分优先级一键打包下歌
+            {mode === 'curated' ? t('离线精选保留人工键型标注，缺失的难度数据以 — 表示。', 'Hand-picked 4K maps. A dash (—) marks unavailable stats.') : t('按星级、键数和通过概率筛选个人推荐。', 'Filter personal picks by stars, key count and pass chance.')}
           </p>
         </div>
 
         <div className="seg-tabs">
+          {mode === 'curated' && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              title={t('仅为当前筛选的谱面查询对应难度的 LN 占比、OD 和 HP', 'Look up LN%, OD and HP for the filtered difficulties')}
+              disabled={hydrating || !visibleItems.length}
+              onClick={async () => {
+                setHydrating(true);
+                try { await onHydrate(downloadSets(visibleItems).map(item => item.sid)); }
+                finally { setHydrating(false); }
+              }}
+            >
+              {hydrating ? t('查询中…', 'Loading…') : t('补全难度数据', 'Load stats')}
+            </button>
+          )}
           <button
             type="button"
             className={`seg-tab ${mode === 'curated' ? 'active' : ''}`}
             onClick={() => setMode('curated')}
           >
             <Sparkles size={14} />
-            段位精选库 ({curatedItems.length})
+            {t('段位精选库 (', 'Curated 4K (')}{curatedItems.length})
           </button>
           <button
             type="button"
@@ -170,7 +192,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
             onClick={() => setMode('alpha')}
           >
             <User size={14} />
-            AlphaOsu 实时推荐
+            {t('AlphaOsu 实时推荐', 'AlphaOsu')}
           </button>
         </div>
       </div>
@@ -183,7 +205,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
               className={`pill ${tier === 'all' ? 'active' : ''}`}
               onClick={() => setTier('all')}
             >
-              全部梯度
+              {t('全部梯度', 'All tiers')}
             </button>
             {TIER_META.map((t) => (
               <button
@@ -192,7 +214,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
                 className={`pill ${tier === t.id ? 'active' : ''}`}
                 onClick={() => setTier(t.id)}
               >
-                <span>{t.label}</span>
+                <span>{label(t.label)}</span>
                 <span style={{ opacity: 0.65, fontSize: 11 }}>{t.sub}</span>
               </button>
             ))}
@@ -203,7 +225,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
               <Search size={14} className="search-icon" />
               <input
                 className="input"
-                placeholder="筛选歌名、曲师、难点备注（如 对拍、面海、200BPM）..."
+                placeholder={t('筛选歌名、曲师、难点备注（如 对拍、面海、200BPM）...', 'Search titles, artists, notes or patterns, e.g. jacks, LN, 200 BPM')}
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
               />
@@ -211,10 +233,10 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
 
             <div className="seg-tabs">
               {([
-                ['all', '全键型'],
-                ['rice', '常规(米)'],
-                ['hb', 'HB(混合)'],
-                ['ln', 'LN(面)'],
+                ['all', t('全键型', 'All patterns')],
+                ['rice', t('常规(米)', 'Rice')],
+                ['hb', t('HB(混合)', 'Hybrid')],
+                ['ln', t('LN(面)', 'Long notes')],
               ] as const).map(([val, label]) => (
                 <button
                   key={val}
@@ -232,20 +254,20 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
               className={`pill ${onlyPriority ? 'active' : ''}`}
               onClick={() => setOnlyPriority((v) => !v)}
             >
-              只看「优先」吃分
+              {t('只看「优先」吃分', 'Top picks only')}
             </button>
           </div>
 
           <div className="pill-bar">
             <span style={{ fontSize: 11.5, color: 'var(--text-muted)', marginRight: 2 }}>
-              键型/特性 Tag：
+              {t('键型/特性 Tag：', 'Styles')}
             </span>
             <button
               type="button"
               className={`pill ${tagFilter === '' ? 'active' : ''}`}
               onClick={() => setTagFilter('')}
             >
-              不限
+              {t('不限', 'All')}
             </button>
             {COMMUNITY_PATTERN_TAGS.map((tag) => (
               <button
@@ -254,7 +276,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
                 className={`pill ${tagFilter === tag ? 'active' : ''}`}
                 onClick={() => setTagFilter((prev) => (prev === tag ? '' : tag))}
               >
-                {tag}
+                {label(tag)}
               </button>
             ))}
           </div>
@@ -265,16 +287,16 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
             {alphaUser ? (
               <>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span className="badge badge-owned">已连接 AlphaOsu</span>
+                  <span className="badge badge-owned">{t('已连接 AlphaOsu', 'Connected')}</span>
                   <strong style={{ fontSize: 14 }}>{alphaUser.username}</strong>
                   {alphaUser.uid && (
                     <span className="badge badge-neutral mono">UID {alphaUser.uid}</span>
                   )}
                   {alphaUser.keyCount && (
-                    <span className="badge badge-key">{alphaUser.keyCount}K 主玩</span>
+                    <span className="badge badge-key">{alphaUser.keyCount}{t('K 主玩', 'K main')}</span>
                   )}
                   {alphaTotal > 0 && (
-                    <span className="badge badge-neutral tabular">共 {alphaTotal} 张推荐</span>
+                    <span className="badge badge-neutral tabular">{t(`共 ${alphaTotal} 张推荐`, `${alphaTotal} picks`)}</span>
                   )}
                 </div>
                 <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
@@ -284,7 +306,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
                     disabled={alphaLoading}
                     onClick={() => triggerAlphaFetch(false)}
                   >
-                    {alphaLoading ? '拉取中...' : '刷新吃分推荐'}
+                    {alphaLoading ? t('拉取中...', 'Loading…') : t('刷新吃分推荐', 'Refresh picks')}
                   </button>
                   <button
                     type="button"
@@ -292,7 +314,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
                     onClick={() => void onAlphaLogout()}
                   >
                     <LogOut size={13} />
-                    切换账号
+                    {t('切换账号', 'Switch player')}
                   </button>
                 </div>
               </>
@@ -302,7 +324,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
                   <User size={14} className="search-icon" />
                   <input
                     className="input"
-                    placeholder="输入你的 osu! 用户名（免密码，支持 mania 世界前 9,999 / 国区前 10,000）"
+                    placeholder={t('输入你的 osu! 用户名（免密码，支持 mania 世界前 9,999 / 国区前 10,000）', 'osu! username (mania top 9,999 worldwide or top 10,000 in China)')}
                     value={alphaUsernameInput}
                     onChange={(e) => onAlphaUsernameChange(e.target.value)}
                     onKeyDown={(e) => {
@@ -316,7 +338,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
                   disabled={alphaLoading || !alphaUsernameInput.trim()}
                   onClick={() => void onAlphaLogin()}
                 >
-                  {alphaLoading ? '连接中...' : '连接 AlphaOsu 获取推荐'}
+                  {alphaLoading ? t('连接中...', 'Connecting…') : t('连接 AlphaOsu 获取推荐', 'Get AlphaOsu picks')}
                 </button>
               </>
             )}
@@ -325,7 +347,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
           {alphaUser && (
             <div className="filter-row">
               <div className="range-group">
-                <span>星级</span>
+                <span>{t('星级', 'Stars')}</span>
                 <input
                   className="input tabular"
                   type="number"
@@ -344,7 +366,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
               </div>
 
               <div className="range-group">
-                <span>最低存活概率</span>
+                <span>{t('最低存活概率', 'Min. pass chance')}</span>
                 <input
                   className="input tabular"
                   type="number"
@@ -375,8 +397,8 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
                 value={alphaModFilter}
                 onChange={(e) => setAlphaModFilter(e.target.value)}
               >
-                <option value="ALL">全部 Mod</option>
-                <option value="NM">无 Mod (NM)</option>
+                <option value="ALL">{t('全部 Mod', 'All mods')}</option>
+                <option value="NM">{t('无 Mod (NM)', 'No Mod (NM)')}</option>
                 <option value="DT">DT</option>
                 <option value="HT">HT</option>
                 <option value="EZ">EZ</option>
@@ -388,20 +410,20 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
                 disabled={alphaLoading}
                 onClick={() => triggerAlphaFetch(false)}
               >
-                应用筛选
+                {t('应用筛选', 'Apply')}
               </button>
             </div>
           )}
 
           {alphaMessage && (
             <div className="banner warn" style={{ marginBottom: 0 }}>
-              <span>{alphaMessage}</span>
+              <span>{message(alphaMessage)}</span>
               <button
                 type="button"
                 className="btn btn-sm"
                 onClick={() => setMode('curated')}
               >
-                切回段位精选库
+                {t('切回段位精选库', 'Back to curated')}
               </button>
             </div>
           )}
@@ -411,8 +433,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
       <div className="toolbar-strip">
         <div className="toolbar-left">
           <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }} className="tabular">
-            共 <strong>{visibleItems.length}</strong> 张谱面（未拥有{' '}
-            <strong>{unownedVisible.length}</strong>）
+            {t('共 ', '')}<strong>{visibleItems.length}</strong> {t('条推荐 ·', 'picks ·')} {downloadSets(visibleItems).length} {t('个曲包（未拥有', 'sets · Missing')} <strong>{downloadSets(unownedVisible).length}</strong>{t('）', '')}
           </span>
           <label
             style={{
@@ -429,7 +450,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
               checked={hideOwned}
               onChange={(e) => setHideOwned(e.target.checked)}
             />
-            隐藏已拥有
+            {t('隐藏已拥有', 'Hide owned')}
           </label>
         </div>
 
@@ -438,10 +459,10 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
             type="button"
             className="btn btn-sm"
             disabled={unownedVisible.length === 0}
-            onClick={() => onSelectMany(unownedVisible.map((i) => i.sid))}
+            onClick={() => onSelectMany(unownedVisible)}
           >
             <CheckSquare size={13} />
-            全选未拥有 ({unownedVisible.length})
+            {t('全选未拥有 (', 'Select missing (')}{unownedVisible.length})
           </button>
 
           <button
@@ -451,7 +472,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
             onClick={() => onDownloadMany(unownedVisible)}
           >
             <Download size={13} />
-            一键下载当前全部未拥有
+            {t('一键下载当前全部未拥有', 'Download missing')}
           </button>
 
           <div className="seg-tabs">
@@ -459,7 +480,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
               type="button"
               className={`seg-tab ${viewLayout === 'grid' ? 'active' : ''}`}
               onClick={() => setViewLayout('grid')}
-              title="卡片视图"
+              title={t('卡片视图', 'Card view')}
             >
               <LayoutGrid size={13} />
             </button>
@@ -467,7 +488,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
               type="button"
               className={`seg-tab ${viewLayout === 'table' ? 'active' : ''}`}
               onClick={() => setViewLayout('table')}
-              title="紧凑表格视图"
+              title={t('紧凑表格视图', 'Compact table')}
             >
               <List size={13} />
             </button>
@@ -478,23 +499,23 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
       {visibleItems.length === 0 ? (
         <div className="empty-state">
           {mode === 'alpha' && !alphaUser
-            ? '输入你的 osu! 用户名即可拉取 AlphaOsu 个性化吃分推荐，或切换到「段位精选库」免登录浏览。'
-            : '当前筛选条件下没有匹配的谱面，试试放宽星级或键型 Tag。'}
+            ? t('输入你的 osu! 用户名即可拉取 AlphaOsu 个性化吃分推荐，或切换到「段位精选库」免登录浏览。', 'Enter an osu! username for personalised AlphaOsu picks, or browse Curated 4K without signing in.')
+            : t('当前筛选条件下没有匹配的谱面，试试放宽星级或键型 Tag。', 'No maps match these filters. Try a different star range or pattern.')}
         </div>
       ) : viewLayout === 'grid' ? (
         <div className="beatmap-grid">
           {visibleItems.map((item) => (
             <BeatmapCard
-              key={`${item.sid}-${item.curatedMeta?.mod ?? ''}-${item.diffs[0]?.bid ?? 0}`}
+              key={beatmapSelectionId(item)}
               item={item}
-              selected={selectedSids.has(item.sid)}
+              selected={selection.has(beatmapSelectionId(item))}
               onToggleSelect={onToggleSelect}
               onDownload={onDownloadOne}
               onOpenTagModal={onOpenTagModal}
               onOpenExternal={onOpenExternal}
               playingSid={playingSid}
               onTogglePreview={onTogglePreview}
-              annotation={annotations[String(item.sid)]}
+              annotation={annotations[beatmapSelectionId(item)]}
               allCustomTags={allCustomTags}
               activeTask={taskBySid.get(item.sid)}
             />
@@ -503,7 +524,7 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
       ) : (
         <BeatmapTable
           items={visibleItems}
-          selectedSids={selectedSids}
+          selection={selection}
           onToggleSelect={onToggleSelect}
           onDownload={onDownloadOne}
           onOpenTagModal={onOpenTagModal}
@@ -524,8 +545,8 @@ export const RecommendView: React.FC<RecommendViewProps> = ({
             onClick={() => triggerAlphaFetch(true)}
           >
             {alphaLoading
-              ? '加载中...'
-              : `加载更多推荐 (${alphaItems.length} / ${alphaTotal})`}
+              ? t('加载中...', 'Loading…')
+              : t(`加载更多推荐 (${alphaItems.length} / ${alphaTotal})`, `Load more picks (${alphaItems.length} / ${alphaTotal})`)}
           </button>
         </div>
       )}

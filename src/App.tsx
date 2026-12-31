@@ -1,3 +1,4 @@
+import { LocaleContext, localeFor } from './i18n';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AlphaOsuUserMeta,
@@ -8,6 +9,7 @@ import type {
   LocalOsuStatus,
   UserTagStore,
 } from '@shared/types';
+import { beatmapSelectionId, downloadSets, selectBeatmaps } from '@shared/beatmap-selection';
 import { BatchActionBar } from './components/BatchActionBar';
 import { DownloadDrawer } from './components/DownloadDrawer';
 import { type NavTab, Sidebar } from './components/Sidebar';
@@ -22,7 +24,14 @@ import { buildTagSnapshot } from './utils/format';
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<NavTab>('recommend');
+  const [openedExplore, setOpenedExplore] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const locale = localeFor(settings?.language);
+  const { t, tagName, message } = locale;
+  useEffect(() => {
+    document.documentElement.lang = locale.language;
+    document.title = t('KEYDROP — Osu!Mania 谱面下载器', 'KEYDROP — osu!mania downloader');
+  }, [locale, t]);
   const [localStatus, setLocalStatus] = useState<LocalOsuStatus | null>(null);
   const [scanning, setScanning] = useState(false);
 
@@ -95,8 +104,7 @@ export const App: React.FC = () => {
   }, [clearDrawerAutoHide]);
 
   // Selection, modal, toast
-  const [selectedSids, setSelectedSids] = useState<Set<number>>(new Set());
-  const [knownItemsMap, setKnownItemsMap] = useState<Map<number, BeatmapSetItem>>(new Map());
+  const [selection, setSelection] = useState<Map<string, BeatmapSetItem>>(new Map());
   const [taggingItem, setTaggingItem] = useState<BeatmapSetItem | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -109,16 +117,6 @@ export const App: React.FC = () => {
     toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 3200);
   }, []);
 
-  const registerItems = useCallback((list: BeatmapSetItem[]) => {
-    setKnownItemsMap((prev) => {
-      const next = new Map(prev);
-      for (const item of list) {
-        next.set(item.sid, item);
-      }
-      return next;
-    });
-  }, []);
-
   const ownedSet = useMemo(
     () => new Set<number>(localStatus?.ownedSids ?? []),
     [localStatus]
@@ -127,6 +125,8 @@ export const App: React.FC = () => {
   // Initial bootstrap
   useEffect(() => {
     let alive = true;
+    let previousTasks: DownloadTask[] = [];
+    let historyRequest = 0;
     (async () => {
       const [s, loc, curated, tags, queue, hist, savedSession] = await Promise.all([
         window.osuApi.settings.get(),
@@ -143,8 +143,8 @@ export const App: React.FC = () => {
       document.documentElement.setAttribute('data-theme', s.theme);
       setLocalStatus(loc);
       setCuratedItems(curated);
-      registerItems(curated);
       setTagStore(tags);
+      previousTasks = queue;
       setTasks(queue);
       setHistory(hist);
 
@@ -174,7 +174,6 @@ export const App: React.FC = () => {
             setAlphaItems(recRes.items);
             setAlphaTotal(recRes.total);
             setAlphaPage(1);
-            registerItems(recRes.items);
           }
         } finally {
           if (alive) setAlphaLoading(false);
@@ -184,8 +183,13 @@ export const App: React.FC = () => {
 
     const offQueue = window.osuApi.downloads.onQueueUpdated((nextTasks) => {
       setTasks(nextTasks);
-      if (nextTasks.some((t) => t.status === 'completed' || t.status === 'failed')) {
-        void window.osuApi.downloads.getHistory().then(setHistory);
+      const previous = new Map(previousTasks.map(task => [task.id, task.finishedAt]));
+      previousTasks = nextTasks;
+      if (nextTasks.some(task => task.finishedAt && previous.get(task.id) !== task.finishedAt)) {
+        const request = ++historyRequest;
+        void window.osuApi.downloads.getHistory().then(entries => {
+          if (alive && request === historyRequest) setHistory(entries);
+        });
       }
     });
 
@@ -199,7 +203,7 @@ export const App: React.FC = () => {
       offQueue();
       offOwned();
     };
-  }, [registerItems, clearDrawerAutoHide]);
+  }, [clearDrawerAutoHide]);
 
   const hydratedCurated = useMemo(
     () =>
@@ -227,26 +231,27 @@ export const App: React.FC = () => {
     return map;
   }, [tasks]);
 
-  const handleToggleSelect = useCallback((sid: number) => {
-    setSelectedSids((prev) => {
-      const next = new Set(prev);
-      if (next.has(sid)) next.delete(sid);
-      else next.add(sid);
-      return next;
-    });
+  const handleToggleSelect = useCallback((item: BeatmapSetItem) => {
+    setSelection((prev) => selectBeatmaps(prev, [item], true));
   }, []);
 
-  const handleSelectMany = useCallback((sids: number[]) => {
-    setSelectedSids((prev) => {
-      const next = new Set(prev);
-      for (const sid of sids) next.add(sid);
+  const handleSelectMany = useCallback((items: BeatmapSetItem[]) => {
+    setSelection((prev) => selectBeatmaps(prev, items));
+  }, []);
+
+  // Keep selections made while the IPC operation was in progress.
+  const clearSubmitted = useCallback(() => {
+    setSelection((prev) => {
+      const next = new Map(prev);
+      for (const [id, item] of selection) {
+        if (next.get(id) === item) next.delete(id);
+      }
       return next;
     });
-  }, []);
+  }, [selection]);
 
   const handleDownloadOne = useCallback(
     async (item: BeatmapSetItem) => {
-      registerItems([item]);
       const res = await window.osuApi.downloads.enqueue(
         [
           {
@@ -261,23 +266,19 @@ export const App: React.FC = () => {
       );
       if (res.added > 0) {
         flashDrawerTemporarily(3500);
-        showToast(`已加入下载队列：${item.title}`);
+        showToast(t(`已加入下载队列：${item.title}`, `Queued: ${item.title}`));
       } else {
-        showToast('该谱面已在下载队列中');
+        showToast(t('该谱面已在下载队列中', 'This beatmap is already in the queue'));
       }
     },
-    [registerItems, flashDrawerTemporarily, showToast]
+    [flashDrawerTemporarily, showToast, t]
   );
 
   const handleDownloadMany = useCallback(
     async (items: BeatmapSetItem[]) => {
-      if (items.length === 0) return;
-      registerItems(items);
-      const unique = new Map<number, BeatmapSetItem>();
-      for (const item of items) unique.set(item.sid, item);
-
+      if (items.length === 0) return { added: 0, skippedOwned: 0, skippedDuplicate: 0 };
       const res = await window.osuApi.downloads.enqueue(
-        [...unique.values()].map((item) => ({
+        downloadSets(items).map((item) => ({
           sid: item.sid,
           title: item.title,
           artist: item.artist,
@@ -289,62 +290,40 @@ export const App: React.FC = () => {
       if (res.added > 0) {
         flashDrawerTemporarily(3500);
       }
-      const parts = [`已加入 ${res.added} 套谱面`];
-      if (res.skippedOwned > 0) parts.push(`跳过已拥有 ${res.skippedOwned}`);
-      if (res.skippedDuplicate > 0) parts.push(`已在队列 ${res.skippedDuplicate}`);
+      const parts = [t(`已加入 ${res.added} 套谱面`, `Added ${res.added} sets`)];
+      if (res.skippedOwned > 0) parts.push(t(`跳过已拥有 ${res.skippedOwned}`, `Skipped owned: ${res.skippedOwned}`));
+      if (res.skippedDuplicate > 0) parts.push(t(`已在队列 ${res.skippedDuplicate}`, `Already queued: ${res.skippedDuplicate}`));
       showToast(parts.join(' · '));
+      return res;
     },
-    [registerItems, settings?.skipOwnedOnBatch, flashDrawerTemporarily, showToast]
+    [settings?.skipOwnedOnBatch, flashDrawerTemporarily, showToast, t]
   );
 
-  const handleBatchDownloadSelected = useCallback(() => {
-    const selectedItems: BeatmapSetItem[] = [];
-    for (const sid of selectedSids) {
-      const item = knownItemsMap.get(sid);
-      if (item) {
-        selectedItems.push(item);
-      } else {
-        const ann = tagStore.annotations[String(sid)];
-        if (ann) {
-          selectedItems.push({
-            sid: ann.snapshot.sid,
-            title: ann.snapshot.title,
-            artist: ann.snapshot.artist,
-            creator: ann.snapshot.creator,
-            status: ann.snapshot.status,
-            bpm: ann.snapshot.bpm,
-            playCount: 0,
-            favouriteCount: 0,
-            coverUrl: ann.snapshot.coverUrl,
-            previewUrl: ann.snapshot.previewUrl,
-            sourceTags: [],
-            diffs: [],
-          });
-        }
-      }
+  const handleBatchDownloadSelected = useCallback(async () => {
+    try {
+      const result = await handleDownloadMany([...selection.values()]);
+      if (result.added > 0) clearSubmitted();
+    } catch (err) {
+      showToast(err instanceof Error ? message(err.message) : t('批量下载失败，请重试', 'Could not queue the selected sets. Please try again.'));
     }
-    void handleDownloadMany(selectedItems);
-    setSelectedSids(new Set());
-  }, [selectedSids, knownItemsMap, tagStore.annotations, handleDownloadMany]);
+  }, [selection, handleDownloadMany, clearSubmitted, showToast, t, message]);
 
   const handleBatchAddTag = useCallback(
     async (tagId: string) => {
-      const snapshots = [...selectedSids]
-        .map((sid) => {
-          const item = knownItemsMap.get(sid);
-          if (item) return buildTagSnapshot(item);
-          return tagStore.annotations[String(sid)]?.snapshot ?? null;
-        })
-        .filter((x): x is NonNullable<typeof x> => Boolean(x));
-
+      const snapshots = [...selection.values()].map(buildTagSnapshot);
       if (snapshots.length === 0) return;
-      const updated = await window.osuApi.tags.batchAddTag(tagId, snapshots);
-      setTagStore(updated);
-      const tagName = updated.tags.find((t) => t.id === tagId)?.name ?? '';
-      showToast(`已为 ${snapshots.length} 张谱面添加 Tag「${tagName}」`);
-      setSelectedSids(new Set());
+      try {
+        const updated = await window.osuApi.tags.batchAddTag(tagId, snapshots);
+        setTagStore(updated);
+        const tag = updated.tags.find((t) => t.id === tagId);
+        if (!tag) return showToast(t('该 Tag 已不存在，请重新选择', 'This tag no longer exists. Choose another one.'));
+        showToast(t(`已为 ${snapshots.length} 张谱面添加 Tag「${tag.name}」`, `Tagged ${snapshots.length} entries with “${tagName(tag)}”`));
+        clearSubmitted();
+      } catch (err) {
+        showToast(err instanceof Error ? message(err.message) : t('批量打标失败，请重试', 'Could not apply the tag. Please try again.'));
+      }
     },
-    [selectedSids, knownItemsMap, tagStore.annotations, showToast]
+    [selection, clearSubmitted, showToast, t, tagName, message]
   );
 
   const handleAlphaLogin = useCallback(async () => {
@@ -374,13 +353,12 @@ export const App: React.FC = () => {
         setAlphaItems(recRes.items);
         setAlphaTotal(recRes.total);
         setAlphaPage(1);
-        registerItems(recRes.items);
-        showToast(`已拉取 ${recRes.items.length} / ${recRes.total} 张 AlphaOsu 吃分推荐`);
+        showToast(t(`已拉取 ${recRes.items.length} / ${recRes.total} 张 AlphaOsu 吃分推荐`, `Loaded ${recRes.items.length} of ${recRes.total} AlphaOsu picks`));
       }
     } finally {
       setAlphaLoading(false);
     }
-  }, [alphaUsernameInput, registerItems, showToast]);
+  }, [alphaUsernameInput, showToast, t]);
 
   const handleAlphaRefresh = useCallback(
     async (filters: {
@@ -411,16 +389,15 @@ export const App: React.FC = () => {
           setAlphaPage(targetPage);
           setAlphaItems((prev) =>
             filters.append
-              ? [...prev, ...recRes.items.filter((x) => !prev.some((p) => p.sid === x.sid && p.alphaMeta?.bid === x.alphaMeta?.bid))]
+              ? [...prev, ...recRes.items.filter((x) => !prev.some((p) => beatmapSelectionId(p) === beatmapSelectionId(x)))]
               : recRes.items
           );
-          registerItems(recRes.items);
         }
       } finally {
         setAlphaLoading(false);
       }
     },
-    [alphaPage, registerItems]
+    [alphaPage]
   );
 
   const handleAlphaLogout = useCallback(async () => {
@@ -452,11 +429,11 @@ export const App: React.FC = () => {
     try {
       const status = await window.osuApi.localOsu.rescan();
       setLocalStatus(status);
-      showToast(`扫描完成：本地共收录 ${status.ownedCount} 套谱面`);
+      showToast(t(`扫描完成：本地共收录 ${status.ownedCount} 套谱面`, `Scan complete. Sets found: ${status.ownedCount}`));
     } finally {
       setScanning(false);
     }
-  }, [showToast]);
+  }, [showToast, t]);
 
   const handleAutoDetectOsu = useCallback(async () => {
     const status = await window.osuApi.localOsu.autoDetect();
@@ -466,63 +443,85 @@ export const App: React.FC = () => {
     if (s.clientType === 'lazer') {
       showToast(
         status.lazerDetected
-          ? `已自动定位 osu!lazer：${status.lazerExePath}`
-          : '未在默认路径找到 osu!lazer，请手动选择 osu!.exe'
+          ? t(`已自动定位 osu!lazer：${status.lazerExePath}`, `Found osu!lazer at ${status.lazerExePath}`)
+          : t('未在默认路径找到 osu!lazer，请手动选择 osu!.exe', 'Could not find osu!lazer. Choose osu!.exe manually.')
       );
     } else {
       showToast(
         status.detected
-          ? `已自动定位 osu! Songs（${status.ownedCount} 套谱面）`
-          : '未在默认路径找到 osu!，请手动选择 Songs 目录'
+          ? t(`已自动定位 osu! Songs（${status.ownedCount} 套谱面）`, `Found the Songs folder (${status.ownedCount} sets)`)
+          : t('未在默认路径找到 osu!，请手动选择 Songs 目录', 'Could not find osu!. Choose your Songs folder manually.')
       );
     }
-  }, [showToast]);
+  }, [showToast, t]);
 
   const handleExportTags = useCallback(async () => {
     const res = await window.osuApi.tags.exportBackup();
-    if (res.savedPath) showToast(`备份已保存到 ${res.savedPath}`);
-  }, [showToast]);
+    if (res.savedPath) showToast(t(`备份已保存到 ${res.savedPath}`, `Backup saved to ${res.savedPath}`));
+  }, [showToast, t]);
 
   const handleImportTags = useCallback(async () => {
     const res = await window.osuApi.tags.importBackup();
     if (res.error) {
-      showToast(`导入失败：${res.error}`);
+      showToast(t(`导入失败：${res.error}`, `Import failed: ${message(res.error)}`));
     } else if (res.store) {
       setTagStore(res.store);
-      showToast(`已成功合并导入 ${res.importedCount ?? 0} 条谱面标签`);
+      showToast(t(`已成功合并导入 ${res.importedCount ?? 0} 条谱面标签`, `Merged ${res.importedCount ?? 0} tagged entries`));
     }
-  }, [showToast]);
+  }, [showToast, t, message]);
 
-  const unownedSelectedCount = useMemo(
-    () => [...selectedSids].filter((sid) => !ownedSet.has(sid)).length,
-    [selectedSids, ownedSet]
-  );
+  const selectedSets = useMemo(() => downloadSets([...selection.values()]), [selection]);
+  const unownedSelectedCount = selectedSets.filter((item) => !ownedSet.has(item.sid)).length;
 
   if (!settings) {
     return (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
-        正在初始化 KEYDROP...
+        KEYDROP…
       </div>
     );
   }
 
   return (
+    <LocaleContext.Provider value={locale}>
     <div className="app-shell">
       <Sidebar
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={tab => {
+          if (tab === 'explore') setOpenedExplore(true);
+          setActiveTab(tab);
+        }}
         localStatus={localStatus}
         taggedCount={Object.keys(tagStore.annotations).length}
         theme={settings.theme}
+        onToggleLanguage={() => void handleUpdateSettings({ language: locale.language === 'en' ? 'zh-CN' : 'en' })}
         onToggleTheme={handleToggleTheme}
         onRescanSongs={() => void handleRescanSongs()}
         scanning={scanning}
       />
 
       <main className="workspace">
-        {activeTab === 'recommend' && (
+        <div className="view-pane" hidden={activeTab !== 'recommend'}>
           <RecommendView
             curatedItems={hydratedCurated}
+            onHydrate={async sids => {
+              try {
+                const ids = new Set(sids);
+                const data = await window.osuApi.curated.hydrate(sids);
+                const byBid = new Map(data.filter(i => ids.has(i.sid)).map(i => [i.curatedMeta?.bid, i.diffs[0]]));
+                const measured = [...byBid.values()].filter(diff => diff?.lnRatio != null);
+                setCuratedItems(current => current.map(item => {
+                  const metrics = byBid.get(item.curatedMeta?.bid);
+                  if (!metrics || !item.diffs.length) return item;
+                  const old = item.diffs[0];
+                  return { ...item, diffs: [{ ...old, od: metrics.od ?? old.od, hp: metrics.hp ?? old.hp,
+                    lnRatio: metrics.lnRatio ?? old.lnRatio, circles: metrics.circles || old.circles,
+                    sliders: metrics.sliders || old.sliders }] };
+                }));
+                showToast(t(`已获取 ${measured.length} / ${byBid.size} 个难度的 LN 数据，未返回的数值保持原样`, `Loaded LN data for ${measured.length} of ${byBid.size} difficulties. Other values are unchanged.`));
+              } catch {
+                showToast(t('获取难度数据失败，已保留离线信息', 'Could not load stats. Offline data is unchanged.'));
+              }
+            }}
             alphaUser={alphaUser}
             alphaItems={hydratedAlpha}
             alphaTotal={alphaTotal}
@@ -533,7 +532,7 @@ export const App: React.FC = () => {
             onAlphaLogin={handleAlphaLogin}
             onAlphaLogout={handleAlphaLogout}
             onAlphaRefresh={handleAlphaRefresh}
-            selectedSids={selectedSids}
+            selection={selection}
             onToggleSelect={handleToggleSelect}
             onSelectMany={handleSelectMany}
             onDownloadOne={(item) => void handleDownloadOne(item)}
@@ -546,12 +545,12 @@ export const App: React.FC = () => {
             allCustomTags={tagStore.tags}
             taskBySid={taskBySid}
           />
-        )}
+        </div>
 
-        {activeTab === 'explore' && (
+        {openedExplore && <div className="view-pane" hidden={activeTab !== 'explore'}>
           <ExploreView
             defaultKeyCount={settings.defaultKeyCount}
-            selectedSids={selectedSids}
+            selection={selection}
             onToggleSelect={handleToggleSelect}
             onSelectMany={handleSelectMany}
             onDownloadOne={(item) => void handleDownloadOne(item)}
@@ -564,15 +563,14 @@ export const App: React.FC = () => {
             allCustomTags={tagStore.tags}
             taskBySid={taskBySid}
             ownedSet={ownedSet}
-            onItemsLoaded={registerItems}
           />
-        )}
+        </div>}
 
-        {activeTab === 'tags' && (
+        <div className="view-pane" hidden={activeTab !== 'tags'}>
           <TagsView
             tagStore={tagStore}
             ownedSet={ownedSet}
-            selectedSids={selectedSids}
+            selection={selection}
             onToggleSelect={handleToggleSelect}
             onCreateTag={async (name, color) => {
               const next = await window.osuApi.tags.createTag(name, color);
@@ -592,12 +590,12 @@ export const App: React.FC = () => {
             onTogglePreview={togglePreview}
             taskBySid={taskBySid}
           />
-        )}
+        </div>
 
-        {activeTab === 'import' && (
+        <div className="view-pane" hidden={activeTab !== 'import'}>
           <ImportView
             ownedSet={ownedSet}
-            selectedSids={selectedSids}
+            selection={selection}
             onToggleSelect={handleToggleSelect}
             onDownloadOne={(item) => void handleDownloadOne(item)}
             onDownloadMany={(items) => void handleDownloadMany(items)}
@@ -609,7 +607,7 @@ export const App: React.FC = () => {
             allCustomTags={tagStore.tags}
             taskBySid={taskBySid}
           />
-        )}
+        </div>
 
         {activeTab === 'settings' && (
           <SettingsView
@@ -619,26 +617,26 @@ export const App: React.FC = () => {
             onAutoDetectOsu={handleAutoDetectOsu}
             onRescanSongs={handleRescanSongs}
             onPickSongsDir={async () => {
-              const picked = await window.osuApi.settings.pickDirectory('选择 osu! Songs 文件夹');
+              const picked = await window.osuApi.settings.pickDirectory(t('选择 osu! Songs 文件夹', 'Select your osu! Songs folder'));
               if (picked) {
                 await handleUpdateSettings({ songsDir: picked });
-                showToast('已更新 Songs 目录并完成扫描');
+                showToast(t('已更新 Songs 目录并完成扫描', 'Songs folder updated and scanned'));
               }
             }}
             onPickLazerExe={async () => {
               const picked = await window.osuApi.settings.pickExecutable(
-                '选择 osu!lazer 可执行文件 (osu!.exe)'
+                t('选择 osu!lazer 可执行文件 (osu!.exe)', 'Select the osu!lazer executable (osu!.exe)')
               );
               if (picked) {
                 await handleUpdateSettings({ lazerExePath: picked });
-                showToast('已设置 osu!lazer 客户端路径');
+                showToast(t('已设置 osu!lazer 客户端路径', 'Updated the osu!lazer path'));
               }
             }}
             onPickDownloadDir={async () => {
-              const picked = await window.osuApi.settings.pickDirectory('选择 .osz 默认下载目录');
+              const picked = await window.osuApi.settings.pickDirectory(t('选择 .osz 默认下载目录', 'Select the default .osz download folder'));
               if (picked) {
                 await handleUpdateSettings({ downloadDir: picked });
-                showToast('已更新默认下载目录');
+                showToast(t('已更新默认下载目录', 'Download folder updated'));
               }
             }}
             onOpenSongsFolder={() => window.osuApi.localOsu.openSongsFolder()}
@@ -650,12 +648,13 @@ export const App: React.FC = () => {
       </main>
 
       <BatchActionBar
-        selectedCount={selectedSids.size}
+        selectedCount={selection.size}
+        setCount={selectedSets.length}
         unownedSelectedCount={unownedSelectedCount}
         customTags={tagStore.tags}
         onBatchDownload={handleBatchDownloadSelected}
         onBatchAddTag={(tagId) => void handleBatchAddTag(tagId)}
-        onClearSelection={() => setSelectedSids(new Set())}
+        onClearSelection={() => setSelection(new Map())}
       />
 
       <DownloadDrawer
@@ -682,12 +681,19 @@ export const App: React.FC = () => {
           }
         }}
         onOpenTaskPath={(p) => void window.osuApi.localOsu.openPath(p)}
+        onConfirmImport={async (id) => {
+          try {
+            await window.osuApi.downloads.confirmLazerImport(id);
+          } catch (err) {
+            showToast(err instanceof Error ? message(err.message) : t('确认导入失败', 'Could not confirm the import'));
+          }
+        }}
         onImportAllToLazer={async (paths) => {
           const res = await window.osuApi.localOsu.importOszToLazer(paths);
           if (res.error) {
-            showToast(`导入 lazer 出错：${res.error}`);
+            showToast(t(`导入 lazer 出错：${res.error}`, `lazer import failed: ${message(res.error)}`));
           } else {
-            showToast(`已向 osu!lazer 发送 ${res.launched} 个 .osz 导入请求`);
+            showToast(t(`已向 osu!lazer 发送 ${res.launched} 个 .osz 导入请求`, `Sent ${res.launched} .osz import requests to osu!lazer`));
           }
         }}
       />
@@ -696,7 +702,7 @@ export const App: React.FC = () => {
         <TagPopover
           item={taggingItem}
           allTags={tagStore.tags}
-          annotation={tagStore.annotations[String(taggingItem.sid)]}
+          annotation={tagStore.annotations[beatmapSelectionId(taggingItem)]}
           onClose={() => setTaggingItem(null)}
           onCreateTag={async (name, color) => {
             const next = await window.osuApi.tags.createTag(name, color);
@@ -710,12 +716,13 @@ export const App: React.FC = () => {
               buildTagSnapshot(taggingItem)
             );
             setTagStore(next);
-            showToast('已保存个性化 Tag');
+            showToast(t('已保存个性化 Tag', 'Tags saved'));
           }}
         />
       )}
 
       {toastMsg && <div className="toast">{toastMsg}</div>}
     </div>
+    </LocaleContext.Provider>
   );
 };

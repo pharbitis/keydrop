@@ -15,7 +15,6 @@ import type { DownloadManager } from './services/download-manager';
 import {
   detectLazerInstallation,
   detectOsuInstallation,
-  spawnOszInLazer,
   type LocalOsuService,
 } from './services/local-osu';
 import type { OsuSearchService } from './services/osu-search';
@@ -56,6 +55,7 @@ export function registerIpcHandlers(services: IpcServices): void {
     const stableDirChanged =
       patch.songsDir !== undefined && patch.songsDir !== prev.songsDir;
     const lazerChanged =
+      patch.lazerImportedSids !== undefined ||
       (patch.lazerExePath !== undefined && patch.lazerExePath !== prev.lazerExePath) ||
       (patch.downloadDir !== undefined && patch.downloadDir !== prev.downloadDir);
 
@@ -76,7 +76,7 @@ export function registerIpcHandlers(services: IpcServices): void {
   ipcMain.handle('settings:pickDirectory', async (_evt, title: string) => {
     const win = getWindow();
     const res = await dialog.showOpenDialog(win ?? undefined!, {
-      title: title || '选择文件夹',
+      title: title || (store.getSettings().language === 'en' ? 'Choose a folder' : '选择文件夹'),
       properties: ['openDirectory'],
     });
     if (res.canceled || res.filePaths.length === 0) return null;
@@ -86,7 +86,7 @@ export function registerIpcHandlers(services: IpcServices): void {
   ipcMain.handle('settings:pickExecutable', async (_evt, title: string) => {
     const win = getWindow();
     const res = await dialog.showOpenDialog(win ?? undefined!, {
-      title: title || '选择 osu!lazer 可执行文件 (osu!.exe)',
+      title: title || (store.getSettings().language === 'en' ? 'Select the osu!lazer executable (osu!.exe)' : '选择 osu!lazer 可执行文件 (osu!.exe)'),
       filters: [{ name: 'Executable', extensions: ['exe', 'app', 'AppImage'] }],
       properties: ['openFile'],
     });
@@ -138,31 +138,12 @@ export function registerIpcHandlers(services: IpcServices): void {
     return localOsu.getStatus();
   });
 
-  ipcMain.handle('localOsu:importOszToLazer', async (_evt, filePaths: string[]) => {
-    const settings = store.getSettings();
-    let launched = 0;
-    try {
-      for (const fp of filePaths) {
-        if (!fp || !fs.existsSync(fp)) continue;
-        if (settings.lazerExePath && fs.existsSync(settings.lazerExePath)) {
-          spawnOszInLazer(fp, settings.lazerExePath);
-        } else {
-          const errMsg = await shell.openPath(fp);
-          if (errMsg) throw new Error(errMsg);
-        }
-        launched++;
-        if (filePaths.length > 1) {
-          await new Promise((r) => setTimeout(r, 450));
-        }
-      }
-      return { launched };
-    } catch (err) {
-      return {
-        launched,
-        error: err instanceof Error ? err.message : '唤起 osu!lazer 导入失败',
-      };
-    }
-  });
+  ipcMain.handle('localOsu:importOszToLazer', (_evt, filePaths: string[]) =>
+    downloads.sendToLazer(filePaths)
+  );
+  ipcMain.handle('downloads:confirmLazerImport', (_evt, taskId: string) =>
+    downloads.confirmLazerImport(taskId)
+  );
 
   ipcMain.handle('localOsu:openSongsFolder', async () => {
     const settings = store.getSettings();
@@ -179,7 +160,7 @@ export function registerIpcHandlers(services: IpcServices): void {
 
   ipcMain.handle('localOsu:openPath', async (_evt, targetPath: string) => {
     if (targetPath && fs.existsSync(targetPath)) {
-      await shell.openPath(targetPath);
+      shell.showItemInFolder(targetPath);
     }
   });
 
@@ -267,7 +248,7 @@ export function registerIpcHandlers(services: IpcServices): void {
   ipcMain.handle('tags:exportBackup', async () => {
     const win = getWindow();
     const res = await dialog.showSaveDialog(win ?? undefined!, {
-      title: '导出个人 Tag 与歌单备份',
+      title: store.getSettings().language === 'en' ? 'Export tags and playlists' : '导出个人 Tag 与歌单备份',
       defaultPath: `keydrop-tags-backup-${new Date().toISOString().slice(0, 10)}.json`,
       filters: [{ name: 'JSON Backup', extensions: ['json'] }],
     });
@@ -279,7 +260,7 @@ export function registerIpcHandlers(services: IpcServices): void {
   ipcMain.handle('tags:importBackup', async () => {
     const win = getWindow();
     const res = await dialog.showOpenDialog(win ?? undefined!, {
-      title: '导入个人 Tag 与歌单备份',
+      title: store.getSettings().language === 'en' ? 'Import tags and playlists' : '导入个人 Tag 与歌单备份',
       filters: [{ name: 'JSON Backup', extensions: ['json'] }],
       properties: ['openFile'],
     });

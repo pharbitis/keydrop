@@ -1,7 +1,9 @@
+import { useLocale } from '../i18n';
 import React, { useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import type { BeatmapSetItem, BeatmapUserAnnotation, CustomTag } from '@shared/types';
 import { PRESET_TAG_COLORS } from '../utils/format';
+import { practiceTarget } from '@shared/beatmap-selection';
 
 interface TagPopoverProps {
   item: BeatmapSetItem;
@@ -20,11 +22,13 @@ export const TagPopover: React.FC<TagPopoverProps> = ({
   onSave,
   onCreateTag,
 }) => {
+  const { t, tagName } = useLocale();
   const [selectedIds, setSelectedIds] = useState<string[]>(annotation?.tagIds ?? []);
   const [note, setNote] = useState<string>(annotation?.note ?? '');
   const [newName, setNewName] = useState('');
   const [newColor, setNewColor] = useState(PRESET_TAG_COLORS[0]);
   const [saving, setSaving] = useState(false);
+  const target = practiceTarget(item);
 
   const toggleId = (id: string) => {
     setSelectedIds((prev) =>
@@ -53,19 +57,20 @@ export const TagPopover: React.FC<TagPopoverProps> = ({
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div>
-            <div style={{ fontWeight: 700, fontSize: 15 }}>编辑个性化 Tag</div>
+            <div style={{ fontWeight: 700, fontSize: 15 }}>{t('编辑个性化 Tag', 'Edit tags')}</div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               {item.artist} - {item.title}
+              {target ? ` · ${target.version} · ${target.mod}` : t(' · 整个曲包', ' · Entire set')}
             </div>
           </div>
-          <button type="button" className="btn btn-ghost btn-icon" onClick={onClose}>
+          <button type="button" className="btn btn-ghost btn-icon" title={t('关闭', 'Close')} onClick={onClose}>
             <X size={16} />
           </button>
         </div>
 
         <div>
           <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 7 }}>
-            点击选择标签（可多选）
+            {t('点击选择标签（可多选）', 'Choose one or more tags')}
           </div>
           <div className="pill-bar">
             {allTags.map((tag) => {
@@ -95,7 +100,7 @@ export const TagPopover: React.FC<TagPopoverProps> = ({
                       background: active ? '#fff' : tag.color,
                     }}
                   />
-                  {tag.name}
+                  {tagName(tag)}
                 </button>
               );
             })}
@@ -106,7 +111,7 @@ export const TagPopover: React.FC<TagPopoverProps> = ({
           <input
             className="input"
             style={{ flex: 1 }}
-            placeholder="新建自定义 Tag，如「交互练习」"
+            placeholder={t('新建自定义 Tag，如「交互练习」', 'New tag, e.g. Trill practice')}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => {
@@ -138,12 +143,12 @@ export const TagPopover: React.FC<TagPopoverProps> = ({
 
         <div>
           <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 5 }}>
-            个人备注（可选）
+            {t('个人备注（可选）', 'Notes (optional)')}
           </div>
           <textarea
             className="textarea"
             rows={2}
-            placeholder="例如：尾杀 200BPM 对切，稳住前面就能 +30PP"
+            placeholder={t('例如：尾杀 200BPM 对切，稳住前面就能 +30PP', 'e.g. Save stamina for the 200 BPM ending')}
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
@@ -151,7 +156,7 @@ export const TagPopover: React.FC<TagPopoverProps> = ({
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button type="button" className="btn" onClick={onClose}>
-            取消
+            {t('取消', 'Cancel')}
           </button>
           <button
             type="button"
@@ -159,7 +164,7 @@ export const TagPopover: React.FC<TagPopoverProps> = ({
             disabled={saving}
             onClick={() => void handleSave()}
           >
-            保存
+            {t('保存', 'Save')}
           </button>
         </div>
       </div>

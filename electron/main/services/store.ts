@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { beatmapSelectionId } from '../../../shared/beatmap-selection';
 import type {
   AppSettings,
   BeatmapSetItem,
@@ -46,6 +47,7 @@ function createDefaultSettings(defaultDownloadDir: string): AppSettings {
     packageVariant: 'novideo',
     concurrency: 3,
     theme: 'light',
+    language: 'zh-CN',
     alphaUsername: '',
     alphaSession: null,
     defaultKeyCount: 4,
@@ -83,6 +85,8 @@ export class AppStore {
   private settings: AppSettings;
   private tagStore: UserTagStore;
   private cache: MetadataCacheFile;
+  private cacheWrite: Promise<void> = Promise.resolve();
+  private cacheDirty = false;
   private history: DownloadHistoryItem[];
 
   constructor(userDataDir: string, defaultDownloadDir: string) {
@@ -97,6 +101,7 @@ export class AppStore {
     this.settings = {
       ...defaults,
       ...loadedSettings,
+      language: loadedSettings.language === 'en' ? 'en' : 'zh-CN',
       lazerImportedSids: Array.isArray(loadedSettings.lazerImportedSids)
         ? [...new Set(loadedSettings.lazerImportedSids.map(Number).filter((n) => Number.isFinite(n) && n > 0))]
         : [],
@@ -148,6 +153,7 @@ export class AppStore {
       ...patch,
     };
     next.concurrency = Math.max(1, Math.min(5, Math.round(Number(next.concurrency) || 3)));
+    next.language = next.language === 'en' ? 'en' : 'zh-CN';
     if (Array.isArray(next.lazerImportedSids)) {
       next.lazerImportedSids = [
         ...new Set(next.lazerImportedSids.map(Number).filter((n) => Number.isFinite(n) && n > 0)),
@@ -220,7 +226,8 @@ export class AppStore {
     const validTagIds = new Set(this.tagStore.tags.map((t) => t.id));
     const cleaned = [...new Set(tagIds.filter((id) => validTagIds.has(id)))];
     const cleanNote = note.trim();
-    const key = String(sid);
+    if (snapshot.sid !== sid) throw new Error('谱面快照与曲包 ID 不匹配');
+    const key = beatmapSelectionId(snapshot);
 
     if (cleaned.length === 0 && !cleanNote) {
       delete this.tagStore.annotations[key];
@@ -243,7 +250,7 @@ export class AppStore {
     }
     const now = Date.now();
     for (const snap of snapshots) {
-      const key = String(snap.sid);
+      const key = beatmapSelectionId(snap);
       const prev = this.tagStore.annotations[key];
       const mergedTagIds = prev ? [...new Set([...prev.tagIds, tagId])] : [tagId];
       this.tagStore.annotations[key] = {
@@ -289,8 +296,12 @@ export class AppStore {
     }
 
     let importedCount = 0;
-    for (const [sidKey, ann] of Object.entries(parsed.annotations ?? {})) {
-      if (!ann || !ann.snapshot || !Number.isFinite(Number(ann.sid))) continue;
+    for (const ann of Object.values(parsed.annotations ?? {})) {
+      if (!ann?.snapshot || !Number.isSafeInteger(ann.sid) || ann.sid <= 0 || ann.snapshot.sid !== ann.sid) continue;
+      const target = ann.snapshot.practice;
+      if (target && (!Number.isSafeInteger(target.bid) || target.bid <= 0 ||
+          typeof target.mod !== 'string' || typeof target.version !== 'string')) continue;
+      const sidKey = beatmapSelectionId(ann.snapshot);
       const mappedIds = (ann.tagIds ?? [])
         .map((oldId) => idMap.get(oldId))
         .filter((x): x is string => Boolean(x));
@@ -312,9 +323,9 @@ export class AppStore {
     return { store: this.getTagStore(), importedCount };
   }
 
-  cacheBidToSid(bid: number, sid: number): void {
+  cacheBidToSid(bid: number, sid: number): Promise<void> {
     this.cache.bidToSid[String(bid)] = { sid, ts: Date.now() };
-    this.persistCache();
+    return this.persistCache();
   }
 
   getCachedSid(bid: number): number | undefined {
@@ -327,11 +338,18 @@ export class AppStore {
     return entry.sid;
   }
 
-  cacheBeatmapSet(item: BeatmapSetItem): void {
+  cacheBeatmapSet(item: BeatmapSetItem): Promise<void> {
+    return this.cacheBeatmapPage([item]);
+  }
+
+  async cacheBeatmapPage(items: BeatmapSetItem[]): Promise<void> {
+    if (items.length === 0) return;
     const now = Date.now();
-    this.cache.sets[String(item.sid)] = { item, ts: now };
-    for (const diff of item.diffs) {
-      this.cache.bidToSid[String(diff.bid)] = { sid: item.sid, ts: now };
+    for (const item of items) {
+      this.cache.sets[String(item.sid)] = { item, ts: now };
+      for (const diff of item.diffs) {
+        this.cache.bidToSid[String(diff.bid)] = { sid: item.sid, ts: now };
+      }
     }
     const keys = Object.keys(this.cache.sets);
     if (keys.length > MAX_CACHED_SETS) {
@@ -340,7 +358,7 @@ export class AppStore {
         .slice(0, keys.length - MAX_CACHED_SETS)
         .forEach((k) => delete this.cache.sets[k]);
     }
-    this.persistCache();
+    await this.persistCache();
   }
 
   getCachedBeatmapSet(sid: number): BeatmapSetItem | undefined {
@@ -365,11 +383,21 @@ export class AppStore {
     atomicWriteJson(this.historyPath, this.history);
   }
 
-  private persistCache(): void {
-    try {
-      atomicWriteJson(this.cachePath, this.cache);
-    } catch {
-      // Cache persistence is best-effort
-    }
+  // Metadata is disposable. Serialize writes so a slow older page cannot
+  // replace a newer one, and combine updates queued in the same turn.
+  private persistCache(): Promise<void> {
+    if (this.cacheDirty) return this.cacheWrite;
+    this.cacheDirty = true;
+    this.cacheWrite = this.cacheWrite.then(async () => {
+      this.cacheDirty = false;
+      const tmp = `${this.cachePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+      try {
+        await fs.promises.writeFile(tmp, JSON.stringify(this.cache), 'utf8');
+        await fs.promises.rename(tmp, this.cachePath);
+      } catch {
+        await fs.promises.unlink(tmp).catch(() => undefined);
+      }
+    });
+    return this.cacheWrite;
   }
 }

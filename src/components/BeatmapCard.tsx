@@ -1,3 +1,4 @@
+import { useLocale } from '../i18n';
 import React, { useState } from 'react';
 import {
   Check,
@@ -15,12 +16,14 @@ import type {
   CustomTag,
   DownloadTask,
 } from '@shared/types';
+import { beatmapSelectionId } from '@shared/beatmap-selection';
 import { formatDuration, getStarBadgeStyle } from '../utils/format';
 
 const DifficultyHoverStrip: React.FC<{
   diffs: BeatmapDiff[];
   compact?: boolean;
 }> = ({ diffs, compact = false }) => {
+  const { t } = useLocale();
   const [open, setOpen] = useState(false);
   const [openBelow, setOpenBelow] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number>(diffs.length - 1);
@@ -32,7 +35,7 @@ const DifficultyHoverStrip: React.FC<{
   const visibleDots = diffs.slice(0, maxDots);
   const overflowCount = diffs.length - visibleDots.length;
   const activeDiff = diffs[Math.min(hoveredIdx, diffs.length - 1)] ?? diffs[0];
-  const activeLnPct = Math.round(activeDiff.lnRatio * 100);
+  const lnLabel = (diff: BeatmapDiff) => diff.lnRatio == null ? '—' : `${Math.round(diff.lnRatio * 100)}%`;
 
   const handleOpen = () => {
     const rect = wrapRef.current?.getBoundingClientRect();
@@ -44,12 +47,29 @@ const DifficultyHoverStrip: React.FC<{
     <div
       ref={wrapRef}
       className="diff-strip-wrap"
+      role="button"
+      tabIndex={0}
+      aria-label={t(`查看 ${diffs.length} 个难度，左右方向键切换`, `${diffs.length} difficulties. Use the left and right arrow keys to switch.`)}
+      aria-expanded={open}
+      onFocus={handleOpen}
+      onBlur={() => setOpen(false)}
+      onClick={handleOpen}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') return setOpen(false);
+        if (!['ArrowRight', 'ArrowLeft', 'Enter', ' '].includes(event.key)) return;
+        event.preventDefault();
+        if (event.key.startsWith('Arrow')) {
+          const step = event.key === 'ArrowRight' ? 1 : -1;
+          setHoveredIdx((prev) => (prev + step + diffs.length) % diffs.length);
+        }
+        handleOpen();
+      }}
       onMouseEnter={handleOpen}
       onMouseLeave={() => setOpen(false)}
     >
       <div
         className="diff-pills"
-        aria-label={`共 ${diffs.length} 个难度，悬停查看详情`}
+        aria-label={t(`共 ${diffs.length} 个难度，悬停查看详情`, `Hover to view ${diffs.length} difficulties`)}
       >
         {visibleDots.map((d, idx) => {
           const style = getOsuDifficultyStyle(d.stars);
@@ -76,7 +96,7 @@ const DifficultyHoverStrip: React.FC<{
 
       {!compact && (
         <span style={{ fontSize: 11, color: 'var(--text-muted)' }} className="tabular">
-          {diffs.length > 1 ? `${diffs.length} 难度` : activeDiff.version ? (activeDiff.version.startsWith('[') ? activeDiff.version : `[${activeDiff.version}]`) : ''}
+          {diffs.length > 1 ? t(`${diffs.length} 难度`, `${diffs.length} difficulties`) : activeDiff.version ? (activeDiff.version.startsWith('[') ? activeDiff.version : `[${activeDiff.version}]`) : ''}
         </span>
       )}
 
@@ -111,15 +131,15 @@ const DifficultyHoverStrip: React.FC<{
               </span>
             </div>
             <span style={{ color: '#94a3b8', flexShrink: 0 }}>
-              {activeDiff.keys}K · LN {activeLnPct}%
+              {activeDiff.keys}K · LN {lnLabel(activeDiff)}
             </span>
           </div>
 
           <div style={{ display: 'flex', gap: 10, fontSize: 11, color: '#94a3b8' }} className="tabular">
             <span>BPM {activeDiff.bpm || '-'}</span>
-            {activeDiff.lengthSec > 0 && <span>时长 {formatDuration(activeDiff.lengthSec)}</span>}
-            {activeDiff.od > 0 && <span>OD {activeDiff.od}</span>}
-            {activeDiff.hp > 0 && <span>HP {activeDiff.hp}</span>}
+            {activeDiff.lengthSec > 0 && <span>{t('时长', 'Length')} {formatDuration(activeDiff.lengthSec)}</span>}
+            <span>OD {activeDiff.od ?? '—'}</span>
+            <span>HP {activeDiff.hp ?? '—'}</span>
           </div>
 
           {diffs.length > 1 && (
@@ -148,7 +168,7 @@ const DifficultyHoverStrip: React.FC<{
                     </span>
                   </div>
                   <span style={{ flexShrink: 0, color: '#94a3b8', fontSize: 10.5 }}>
-                    {d.keys}K · LN {Math.round(d.lnRatio * 100)}%
+                    {d.keys}K · LN {lnLabel(d)}
                   </span>
                 </div>
               ))}
@@ -163,7 +183,7 @@ const DifficultyHoverStrip: React.FC<{
 export interface BeatmapCardProps {
   item: BeatmapSetItem;
   selected: boolean;
-  onToggleSelect: (sid: number) => void;
+  onToggleSelect: (item: BeatmapSetItem) => void;
   onDownload: (item: BeatmapSetItem) => void;
   onOpenTagModal: (item: BeatmapSetItem) => void;
   onOpenExternal: (url: string) => void;
@@ -187,6 +207,7 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
   allCustomTags,
   activeTask,
 }) => {
+  const { t, tagName, label } = useLocale();
   const [imgError, setImgError] = useState(false);
 
   const primaryDiff = item.diffs[item.diffs.length - 1] ?? item.diffs[0];
@@ -198,8 +219,8 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
       : `${minStar.toFixed(1)}–${maxStar.toFixed(2)}★`;
 
   const uniqueKeys = [...new Set(item.diffs.map((d) => d.keys))].sort((a, b) => a - b);
-  const lnPercent = primaryDiff ? Math.round(primaryDiff.lnRatio * 100) : 0;
-  const ricePercent = Math.max(0, 100 - lnPercent);
+  const lnPercent = primaryDiff?.lnRatio == null ? null : Math.round(primaryDiff.lnRatio * 100);
+  const ricePercent = 100 - (lnPercent ?? 0);
 
   const customTagObjects = (annotation?.tagIds ?? [])
     .map((id) => allCustomTags.find((t) => t.id === id))
@@ -218,7 +239,7 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
       activeTask.status === 'importing');
 
   const starStyle = getStarBadgeStyle(maxStar);
-  const osuUrl = primaryDiff
+  const osuUrl = primaryDiff?.bid
     ? `https://osu.ppy.sh/beatmapsets/${item.sid}#mania/${primaryDiff.bid}`
     : `https://osu.ppy.sh/beatmapsets/${item.sid}`;
 
@@ -231,9 +252,9 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
             className={`cover-check ${selected ? 'checked' : ''}`}
             onClick={(e) => {
               e.stopPropagation();
-              onToggleSelect(item.sid);
+              onToggleSelect(item);
             }}
-            title={selected ? '取消选中' : '勾选批量操作'}
+            title={selected ? t('取消选中', 'Deselect') : t('勾选批量操作', 'Select for batch actions')}
           >
             {selected && <Check size={12} strokeWidth={3} />}
           </button>
@@ -268,10 +289,10 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
             type="button"
             className={`cover-play-btn ${isPlaying ? 'playing' : ''}`}
             onClick={() => onTogglePreview(item.sid, item.previewUrl)}
-            title={isPlaying ? '停止试听' : '试听 10 秒音频'}
+            title={isPlaying ? t('停止试听', 'Stop preview') : t('试听 10 秒音频', 'Play a 10-second preview')}
           >
             {isPlaying ? (
-              <div className="eq-bars" aria-label="正在试听">
+              <div className="eq-bars" aria-label={t('正在试听', 'Playing preview')}>
                 <span />
                 <span />
                 <span />
@@ -291,7 +312,7 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
             >
               {item.title}
             </div>
-            {item.owned && <span className="badge badge-owned">已拥有</span>}
+            {item.owned && <span className="badge badge-owned">{t('已拥有', 'Owned')}</span>}
           </div>
 
           <div className="card-subtitle" title={`${item.artist} · Mapper: ${item.creator}`}>
@@ -307,11 +328,14 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
                 {k}K
               </span>
             ))}
+            {item.practice && item.practice.mod !== 'NM' && (
+              <span className="badge badge-mod">+{item.practice.mod}</span>
+            )}
             {item.curatedMeta?.mod && item.curatedMeta.mod !== '-' && (
               <span className="badge badge-mod">+{item.curatedMeta.mod}</span>
             )}
             {item.curatedMeta?.priority === '优先' && (
-              <span className="badge badge-priority">优先</span>
+              <span className="badge badge-priority">{t('优先', 'Top pick')}</span>
             )}
             {item.alphaMeta?.mod && item.alphaMeta.mod !== '-' && (
               <span className="badge badge-mod">+{item.alphaMeta.mod}</span>
@@ -328,26 +352,28 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
         {primaryDiff && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <DifficultyHoverStrip diffs={item.diffs} />
-            <div className="ln-bar-wrap tabular" title={`米(单点) ${ricePercent}% / 面(LN) ${lnPercent}%`}>
+            {lnPercent === null ? (
+              <span className="ln-bar-wrap" title={t('缺少该难度的物量数据', 'Note counts unavailable for this difficulty')}>LN —</span>
+            ) : <div className="ln-bar-wrap tabular" title={t(`米(单点) ${ricePercent}% / 面(LN) ${lnPercent}%`, `Rice ${ricePercent}% / Long notes ${lnPercent}%`)}>
               <span>LN {lnPercent}%</span>
               <div className="ln-bar">
                 <div className="ln-bar-rice" style={{ width: `${ricePercent}%` }} />
                 <div className="ln-bar-ln" style={{ width: `${lnPercent}%` }} />
               </div>
-            </div>
+            </div>}
           </div>
         )}
 
-        {item.curatedMeta?.note && <div className="curated-note">{item.curatedMeta.note}</div>}
+        {item.curatedMeta?.note && <div className="curated-note">{label(item.curatedMeta.note)}</div>}
 
         {item.alphaMeta && (
           <div className="alpha-metrics tabular">
             <span>
-              存活 <strong style={{ color: 'var(--emerald)' }}>{item.alphaMeta.passPercent.toFixed(0)}%</strong>
+              {t('存活', 'Pass')} <strong style={{ color: 'var(--emerald)' }}>{item.alphaMeta.passPercent.toFixed(0)}%</strong>
             </span>
             {item.alphaMeta.predictAccuracy !== undefined && (
               <span>
-                预测 <strong>{item.alphaMeta.predictAccuracy.toFixed(1)}%</strong>
+                {t('预测', 'Est. acc.')} <strong>{item.alphaMeta.predictAccuracy.toFixed(1)}%</strong>
               </span>
             )}
             {item.alphaMeta.estimatedPp !== undefined && (
@@ -363,7 +389,7 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
 
         {annotation?.note && (
           <div style={{ fontSize: 11.5, color: 'var(--cyan)', fontStyle: 'italic' }}>
-            备注：{annotation.note}
+            {t('备注：', 'Note: ')}{annotation.note}
           </div>
         )}
 
@@ -374,12 +400,12 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
               className="tag-chip custom"
               style={{ backgroundColor: tag.color }}
             >
-              {tag.name}
+              {tagName(tag)}
             </span>
           ))}
           {systemTags.map((tag) => (
             <span key={tag} className="tag-chip">
-              {tag}
+              {label(tag)}
             </span>
           ))}
         </div>
@@ -391,7 +417,7 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
             type="button"
             className="btn btn-ghost btn-sm"
             onClick={() => onOpenTagModal(item)}
-            title="管理自定义 Tag 与个人备注"
+            title={t('管理自定义 Tag 与个人备注', 'Edit tags and notes')}
           >
             <Tag size={13} />
             Tag{customTagObjects.length > 0 ? ` (${customTagObjects.length})` : ''}
@@ -400,7 +426,7 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
           <button
             type="button"
             className="btn btn-ghost btn-icon"
-            title="在 osu! 官网打开"
+            title={t('在 osu! 官网打开', 'Open on osu!')}
             onClick={() => onOpenExternal(osuUrl)}
           >
             <ExternalLink size={13} />
@@ -416,15 +442,15 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
           {isDownloading ? (
             <span className="tabular">
               {activeTask.status === 'queued'
-                ? '排队中'
+                ? t('排队中', 'Queued')
                 : activeTask.status === 'importing'
-                  ? '导入中'
+                  ? t('导入中', 'Importing')
                   : `${activeTask.progress}%`}
             </span>
           ) : (
             <>
               <Download size={13} />
-              {item.owned ? '重新下载' : '下载'}
+              {item.owned ? t('重新下载', 'Redownload') : t('下载', 'Download')}
             </>
           )}
         </button>
@@ -435,8 +461,8 @@ export const BeatmapCard: React.FC<BeatmapCardProps> = ({
 
 export const BeatmapTable: React.FC<{
   items: BeatmapSetItem[];
-  selectedSids: Set<number>;
-  onToggleSelect: (sid: number) => void;
+  selection: ReadonlyMap<string, BeatmapSetItem>;
+  onToggleSelect: (item: BeatmapSetItem) => void;
   onDownload: (item: BeatmapSetItem) => void;
   onOpenTagModal: (item: BeatmapSetItem) => void;
   onOpenExternal: (url: string) => void;
@@ -447,7 +473,7 @@ export const BeatmapTable: React.FC<{
   taskBySid: Map<number, DownloadTask>;
 }> = ({
   items,
-  selectedSids,
+  selection,
   onToggleSelect,
   onDownload,
   onOpenTagModal,
@@ -458,6 +484,7 @@ export const BeatmapTable: React.FC<{
   allCustomTags,
   taskBySid,
 }) => {
+  const { t, tagName, label } = useLocale();
   return (
     <div className="table-wrap">
       <table className="beatmap-table">
@@ -465,20 +492,20 @@ export const BeatmapTable: React.FC<{
           <tr>
             <th style={{ width: 34 }} />
             <th style={{ width: 36 }} />
-            <th>曲目 / 谱师</th>
-            <th>难度分布 (悬停预览)</th>
-            <th>BPM / 时长</th>
+            <th>{t('曲目 / 谱师', 'Title / Mapper')}</th>
+            <th>{t('难度分布 (悬停预览)', 'Difficulties (hover)')}</th>
+            <th>{t('BPM / 时长', 'BPM / Length')}</th>
             <th>LN%</th>
-            <th>标签</th>
-            <th style={{ textAlign: 'right' }}>操作</th>
+            <th>{t('标签', 'Tags')}</th>
+            <th style={{ textAlign: 'right' }}>{t('操作', 'Actions')}</th>
           </tr>
         </thead>
         <tbody>
           {items.map((item) => {
             const diff = item.diffs[item.diffs.length - 1] ?? item.diffs[0];
-            const selected = selectedSids.has(item.sid);
+            const selected = selection.has(beatmapSelectionId(item));
             const isPlaying = playingSid === item.sid;
-            const ann = annotations[String(item.sid)];
+            const ann = annotations[beatmapSelectionId(item)];
             const customTags = (ann?.tagIds ?? [])
               .map((id) => allCustomTags.find((t) => t.id === id))
               .filter((t): t is CustomTag => Boolean(t));
@@ -489,22 +516,23 @@ export const BeatmapTable: React.FC<{
                 activeTask.status === 'downloading' ||
                 activeTask.status === 'verifying' ||
                 activeTask.status === 'importing');
-            const lnPct = diff ? Math.round(diff.lnRatio * 100) : 0;
+            const lnPct = diff?.lnRatio == null ? '—' : `${Math.round(diff.lnRatio * 100)}%`;
 
             return (
-              <tr key={`${item.sid}-${item.curatedMeta?.mod ?? ''}-${diff?.bid ?? 0}`} className={selected ? 'selected' : ''}>
+              <tr key={beatmapSelectionId(item)} className={selected ? 'selected' : ''}>
                 <td>
                   <input
                     type="checkbox"
+                    aria-label={t('选中谱面', 'Select map') + ' ' + item.title}
                     checked={selected}
-                    onChange={() => onToggleSelect(item.sid)}
+                    onChange={() => onToggleSelect(item)}
                   />
                 </td>
                 <td>
                   <button
                     type="button"
                     className="btn btn-ghost btn-icon"
-                    title={isPlaying ? '停止试听' : '试听音频'}
+                    title={isPlaying ? t('停止试听', 'Stop preview') : t('试听音频', 'Play preview')}
                     onClick={() => onTogglePreview(item.sid, item.previewUrl)}
                   >
                     {isPlaying ? <Square size={12} fill="currentColor" /> : <Play size={13} />}
@@ -526,9 +554,12 @@ export const BeatmapTable: React.FC<{
                     >
                       {item.title}
                     </span>
-                    {item.owned && <span className="badge badge-owned">已拥有</span>}
+                    {item.owned && <span className="badge badge-owned">{t('已拥有', 'Owned')}</span>}
+                    {(item.curatedMeta?.mod ?? item.alphaMeta?.mod ?? '-') !== '-' && (
+                      <span className="badge badge-mod">+{item.curatedMeta?.mod ?? item.alphaMeta?.mod}</span>
+                    )}
                     {item.curatedMeta?.priority === '优先' && (
-                      <span className="badge badge-priority">优先</span>
+                      <span className="badge badge-priority">{t('优先', 'Top pick')}</span>
                     )}
                   </div>
                   <div
@@ -555,7 +586,7 @@ export const BeatmapTable: React.FC<{
                   {item.bpm || diff?.bpm || 0} / {formatDuration(diff?.lengthSec ?? 0)}
                 </td>
                 <td className="tabular" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  {lnPct}%
+                  {lnPct}
                 </td>
                 <td>
                   <div className="tags-row">
@@ -565,12 +596,12 @@ export const BeatmapTable: React.FC<{
                         className="tag-chip custom"
                         style={{ backgroundColor: t.color }}
                       >
-                        {t.name}
+                        {tagName(t)}
                       </span>
                     ))}
                     {(item.curatedMeta?.tags ?? diff?.autoTags ?? []).slice(0, 3).map((t) => (
                       <span key={t} className="tag-chip">
-                        {t}
+                        {label(t)}
                       </span>
                     ))}
                   </div>
@@ -579,6 +610,7 @@ export const BeatmapTable: React.FC<{
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
+                    title={t('管理自定义 Tag 与个人备注', 'Edit tags and notes')}
                     onClick={() => onOpenTagModal(item)}
                   >
                     <Tag size={12} />
@@ -590,7 +622,7 @@ export const BeatmapTable: React.FC<{
                     disabled={Boolean(isDownloading)}
                     onClick={() => onDownload(item)}
                   >
-                    {isDownloading ? `${activeTask.progress}%` : item.owned ? '重下' : '下载'}
+                    {isDownloading ? `${activeTask.progress}%` : item.owned ? t('重下', 'Redownload') : t('下载', 'Download')}
                   </button>
                 </td>
               </tr>

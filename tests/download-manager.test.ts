@@ -186,7 +186,73 @@ describe('DownloadManager', () => {
     expect(task.targetPath?.endsWith('.osz')).toBe(true);
     expect(fs.existsSync(task.targetPath!)).toBe(true);
     expect(launchedPaths).toEqual([task.targetPath]);
+    expect(task.lazerState).toBe('sent');
+    expect(localOsu.hasSid(777123)).toBe(false);
+    expect(store.getSettings().lazerImportedSids).toEqual([]);
+    mgr.confirmLazerImport(task.id);
+    expect(mgr.getQueue()[0].lazerState).toBe('confirmed');
     expect(localOsu.hasSid(777123)).toBe(true);
     expect(store.getSettings().lazerImportedSids).toContain(777123);
+  });
+
+  it('retains the failed lazer package and retries only the launch, including after a rescan', async () => {
+    const dir = path.join(tmpDir, 'pending');
+    const store = new AppStore(tmpDir, dir);
+    store.updateSettings({ clientType: 'lazer', importMode: 'lazer_auto_import', preferredMirror: 'beatconnect' });
+    const local = new LocalOsuService();
+    let downloads = 0;
+    const launched: string[] = [];
+    const mgr = new DownloadManager(store, local, {
+      urlBuilder: (mirror, sid) => {
+        downloads++;
+        return `${baseUrl}/${mirror}/${sid}`;
+      },
+      lazerLauncher: async (fp) => {
+        launched.push(fp);
+        if (launched.length === 1) throw new Error('missing executable');
+      },
+    });
+    mgr.enqueue([{ sid: 777456, title: 'Map', artist: 'Artist' }]);
+    await mgr.waitForIdle();
+    const [failed] = mgr.getQueue();
+    expect(failed).toMatchObject({ status: 'failed', lazerState: 'failed' });
+    expect(failed.error).toContain('missing executable');
+    expect(fs.existsSync(failed.targetPath!)).toBe(true);
+    expect(store.getSettings().lazerImportedSids).toEqual([]);
+    await local.scanLazerLibrary(dir, store.getSettings().lazerImportedSids, '');
+    expect(local.hasSid(failed.sid)).toBe(false);
+    mgr.retry(failed.id);
+    await mgr.waitForIdle();
+    expect(downloads).toBe(1);
+    expect(launched).toEqual([failed.targetPath, failed.targetPath]);
+    expect(mgr.getQueue()[0]).toMatchObject({ status: 'completed', lazerState: 'sent' });
+    expect(store.getHistory()[1].lazerState).toBe('failed');
+    expect(local.hasSid(failed.sid)).toBe(false);
+  });
+
+  it('leaves save-only packages unowned and can dispatch them manually', async () => {
+    const dir = path.join(tmpDir, 'manual');
+    const store = new AppStore(tmpDir, dir);
+    store.updateSettings({ clientType: 'lazer', importMode: 'save_osz_to_dir', preferredMirror: 'beatconnect' });
+    const local = new LocalOsuService();
+    const sent: string[] = [];
+    const mgr = new DownloadManager(store, local, {
+      urlBuilder: (mirror, sid) => `${baseUrl}/${mirror}/${sid}`,
+      lazerLauncher: async (fp) => { sent.push(fp); },
+    });
+    mgr.enqueue([{ sid: 777789, title: 'Map', artist: 'Artist' }]);
+    await mgr.waitForIdle();
+    const [saved] = mgr.getQueue();
+    expect(saved.lazerState).toBe('saved');
+    expect(sent).toEqual([]);
+    expect(local.hasSid(saved.sid)).toBe(false);
+    expect(store.getSettings().lazerImportedSids).toEqual([]);
+    expect(await mgr.sendToLazer([saved.targetPath!])).toEqual({ launched: 1 });
+    expect(sent).toEqual([saved.targetPath]);
+    expect(mgr.getQueue()[0].lazerState).toBe('sent');
+    expect(local.hasSid(saved.sid)).toBe(false);
+    mgr.confirmLazerImport(saved.id);
+    await local.scanLazerLibrary(dir, store.getSettings().lazerImportedSids, '');
+    expect(local.hasSid(saved.sid)).toBe(true);
   });
 });

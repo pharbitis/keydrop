@@ -17,6 +17,7 @@ export type ImportMode =
 export type MirrorId = 'sayobot' | 'osudirect' | 'beatconnect';
 export type PackageVariant = 'novideo' | 'full' | 'mini';
 export type ThemeMode = 'light' | 'dark';
+export type Language = 'zh-CN' | 'en';
 
 export type CuratedTier =
   | 'beginner_0_1k'
@@ -78,11 +79,11 @@ export interface BeatmapDiff {
   stars: number;
   bpm: number;
   lengthSec: number;
-  od: number;
-  hp: number;
+  od: number | null;
+  hp: number | null;
   circles: number;
   sliders: number;
-  lnRatio: number;
+  lnRatio: number | null;
   nps: number;
   playcount: number;
   passcount: number;
@@ -109,10 +110,19 @@ export interface BeatmapSetItem {
   owned?: boolean;
   curatedMeta?: CuratedEntry;
   alphaMeta?: AlphaOsuRecItem;
+  practice?: PracticeTarget;
+  savedSnapshot?: BeatmapTagSnapshot;
+}
+
+export interface PracticeTarget {
+  bid: number;
+  mod: string;
+  version: string;
 }
 
 export interface SearchQueryParams {
   query: string;
+  source?: SearchResult['source']; // Keep continuation offsets tied to the same provider.
   keys?: number | null; // null/undefined = all keys, e.g. 4 or 7
   minStars?: number | null;
   maxStars?: number | null;
@@ -170,6 +180,7 @@ export interface CustomTag {
 
 export interface BeatmapTagSnapshot {
   sid: number;
+  practice?: PracticeTarget;
   title: string;
   artist: string;
   creator: string;
@@ -210,6 +221,7 @@ export interface AppSettings {
   packageVariant: PackageVariant;
   concurrency: number;
   theme: ThemeMode;
+  language: Language;
   alphaUsername: string;
   alphaSession: AlphaOsuUserMeta | null;
   defaultKeyCount: number | null;
@@ -248,6 +260,7 @@ export interface DownloadTask {
   progress: number; // 0..100
   speedBytesPerSec: number;
   targetPath?: string;
+  lazerState?: 'saved' | 'sent' | 'confirmed' | 'failed';
   error?: string;
   createdAt: number;
   finishedAt?: number;
@@ -260,6 +273,7 @@ export interface DownloadHistoryItem {
   mirror: MirrorId | null;
   sizeBytes: number;
   targetPath?: string;
+  lazerState?: DownloadTask['lazerState'];
   status: 'completed' | 'failed';
   error?: string;
   timestamp: number;
@@ -383,6 +397,7 @@ export interface OsuDesktopApi {
     }>;
     cancel: (taskId: string) => Promise<void>;
     retry: (taskId: string) => Promise<void>;
+    confirmLazerImport: (taskId: string) => Promise<void>;
     retryAllFailed: () => Promise<void>;
     clearCompleted: () => Promise<void>;
     onQueueUpdated: (cb: (tasks: DownloadTask[]) => void) => () => void;

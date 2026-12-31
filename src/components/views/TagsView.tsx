@@ -1,3 +1,4 @@
+import { useLocale } from '../../i18n';
 import React, { useMemo, useState } from 'react';
 import { Download, FolderDown, FolderUp, Plus, Trash2 } from 'lucide-react';
 import type {
@@ -5,14 +6,15 @@ import type {
   DownloadTask,
   UserTagStore,
 } from '@shared/types';
+import { beatmapSelectionId, downloadSets } from '@shared/beatmap-selection';
 import { PRESET_TAG_COLORS } from '../../utils/format';
 import { BeatmapCard } from '../BeatmapCard';
 
 interface TagsViewProps {
   tagStore: UserTagStore;
   ownedSet: Set<number>;
-  selectedSids: Set<number>;
-  onToggleSelect: (sid: number) => void;
+  selection: ReadonlyMap<string, BeatmapSetItem>;
+  onToggleSelect: (item: BeatmapSetItem) => void;
   onCreateTag: (name: string, color: string) => Promise<void>;
   onDeleteTag: (id: string) => Promise<void>;
   onExportBackup: () => Promise<void>;
@@ -29,7 +31,7 @@ interface TagsViewProps {
 export const TagsView: React.FC<TagsViewProps> = ({
   tagStore,
   ownedSet,
-  selectedSids,
+  selection,
   onToggleSelect,
   onCreateTag,
   onDeleteTag,
@@ -43,6 +45,7 @@ export const TagsView: React.FC<TagsViewProps> = ({
   onTogglePreview,
   taskBySid,
 }) => {
+  const { t, tagName } = useLocale();
   const [activeTagIds, setActiveTagIds] = useState<string[]>([]);
   const [matchMode, setMatchMode] = useState<'any' | 'all'>('any');
   const [hideOwned, setHideOwned] = useState(false);
@@ -80,6 +83,8 @@ export const TagsView: React.FC<TagsViewProps> = ({
         const primaryCat = s.patternCategories[0] ?? 'rice';
         return {
           sid: s.sid,
+          practice: s.practice,
+          savedSnapshot: s,
           title: s.title,
           artist: s.artist,
           creator: s.creator,
@@ -93,19 +98,19 @@ export const TagsView: React.FC<TagsViewProps> = ({
           owned: ownedSet.has(s.sid),
           diffs: [
             {
-              bid: 0,
+              bid: s.practice?.bid ?? 0,
               sid: s.sid,
-              version: '',
+              version: s.practice?.version ?? '',
               mode: 'mania',
               keys: s.keys[0] ?? 4,
               stars: s.maxStars,
               bpm: s.bpm,
               lengthSec: 0,
-              od: 0,
-              hp: 0,
+              od: null,
+              hp: null,
               circles: 0,
               sliders: 0,
-              lnRatio: primaryCat === 'ln' ? 0.7 : primaryCat === 'hb' ? 0.28 : 0.05,
+              lnRatio: null,
               nps: 0,
               playcount: 0,
               passcount: 0,
@@ -120,7 +125,7 @@ export const TagsView: React.FC<TagsViewProps> = ({
     return hideOwned ? list.filter((i) => !i.owned) : list;
   }, [tagStore.annotations, activeTagIds, matchMode, hideOwned, ownedSet]);
 
-  const unownedItems = items.filter((i) => !i.owned);
+  const unownedItems = downloadSets(items.filter((i) => !i.owned));
 
   const handleCreate = async () => {
     if (!newName.trim()) return;
@@ -132,19 +137,19 @@ export const TagsView: React.FC<TagsViewProps> = ({
     <div className="view-scroll">
       <div className="view-header">
         <div>
-          <h1 className="view-title">个性化 Tag 与歌单</h1>
+          <h1 className="view-title">{t('个性化 Tag 与歌单', 'My Tags')}</h1>
           <p className="view-desc">
-            用自己的方式分类管理练图心愿单，离线可浏览，一键把指定 Tag 下的未拥有谱面全部下载
+            {t('用自己的方式分类管理练图心愿单，离线可浏览，一键把指定 Tag 下的未拥有谱面全部下载', 'Organise practice lists, browse saved maps offline and download the sets you still need.')}
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button type="button" className="btn btn-sm" onClick={() => void onImportBackup()}>
             <FolderUp size={13} />
-            导入备份
+            {t('导入备份', 'Import backup')}
           </button>
           <button type="button" className="btn btn-sm" onClick={() => void onExportBackup()}>
             <FolderDown size={13} />
-            导出备份
+            {t('导出备份', 'Export backup')}
           </button>
         </div>
       </div>
@@ -154,7 +159,7 @@ export const TagsView: React.FC<TagsViewProps> = ({
           <input
             className="input"
             style={{ width: 220 }}
-            placeholder="新 Tag 名称，如「切力特训」"
+            placeholder={t('新 Tag 名称，如「切力特训」', 'Tag name, e.g. Jumpstream practice')}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => {
@@ -181,7 +186,7 @@ export const TagsView: React.FC<TagsViewProps> = ({
           </div>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleCreate()}>
             <Plus size={13} />
-            新建 Tag
+            {t('新建 Tag', 'Create tag')}
           </button>
         </div>
 
@@ -191,7 +196,7 @@ export const TagsView: React.FC<TagsViewProps> = ({
             className={`pill ${activeTagIds.length === 0 ? 'active' : ''}`}
             onClick={() => setActiveTagIds([])}
           >
-            全部已打标 ({Object.keys(tagStore.annotations).length})
+            {t('全部已打标 (', 'All tagged (')}{Object.keys(tagStore.annotations).length})
           </button>
 
           {tagStore.tags.map((tag) => {
@@ -222,7 +227,7 @@ export const TagsView: React.FC<TagsViewProps> = ({
                       background: active ? '#fff' : tag.color,
                     }}
                   />
-                  {tag.name}
+                  {tagName(tag)}
                   <span className="tabular" style={{ opacity: 0.78 }}>
                     {cnt}
                   </span>
@@ -231,7 +236,7 @@ export const TagsView: React.FC<TagsViewProps> = ({
                   type="button"
                   className="btn btn-ghost btn-icon"
                   style={{ width: 22, height: 22 }}
-                  title={`删除 Tag「${tag.name}」`}
+                  title={t(`删除 Tag「${tagName(tag)}」`, `Delete tag “${tagName(tag)}”`)}
                   onClick={() => {
                     setActiveTagIds((prev) => prev.filter((id) => id !== tag.id));
                     void onDeleteTag(tag.id);
@@ -248,7 +253,7 @@ export const TagsView: React.FC<TagsViewProps> = ({
       <div className="toolbar-strip">
         <div className="toolbar-left">
           <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }} className="tabular">
-            匹配 <strong>{items.length}</strong> 张（未拥有 <strong>{unownedItems.length}</strong>）
+            {t('匹配', 'Matches')} <strong>{items.length}</strong> {t('条（未拥有曲包', '· Missing sets')} <strong>{unownedItems.length}</strong>{t('）', '')}
           </span>
           {activeTagIds.length > 1 && (
             <div className="seg-tabs">
@@ -257,14 +262,14 @@ export const TagsView: React.FC<TagsViewProps> = ({
                 className={`seg-tab ${matchMode === 'any' ? 'active' : ''}`}
                 onClick={() => setMatchMode('any')}
               >
-                并集 (任一匹配)
+                {t('并集 (任一匹配)', 'Match any')}
               </button>
               <button
                 type="button"
                 className={`seg-tab ${matchMode === 'all' ? 'active' : ''}`}
                 onClick={() => setMatchMode('all')}
               >
-                交集 (全部满足)
+                {t('交集 (全部满足)', 'Match all')}
               </button>
             </div>
           )}
@@ -283,7 +288,7 @@ export const TagsView: React.FC<TagsViewProps> = ({
               checked={hideOwned}
               onChange={(e) => setHideOwned(e.target.checked)}
             />
-            隐藏已拥有
+            {t('隐藏已拥有', 'Hide owned')}
           </label>
         </div>
 
@@ -295,29 +300,29 @@ export const TagsView: React.FC<TagsViewProps> = ({
             onClick={() => onDownloadMany(unownedItems)}
           >
             <Download size={13} />
-            批量下载当前 Tag 未拥有 ({unownedItems.length})
+            {t('批量下载当前 Tag 未拥有 (', 'Download missing (')}{unownedItems.length})
           </button>
         </div>
       </div>
 
       {items.length === 0 ? (
         <div className="empty-state">
-          还没有给谱面打上当前筛选的 Tag。去「吃分推荐」或「全库检索」点卡片左下角的「Tag」按钮试试！
+          {t('还没有给谱面打上当前筛选的 Tag。去「吃分推荐」或「全库检索」点卡片左下角的「Tag」按钮试试！', 'No maps match these tags. Use the Tag button on a map in PP Farm or Explore to start a list.')}
         </div>
       ) : (
         <div className="beatmap-grid">
           {items.map((item) => (
             <BeatmapCard
-              key={item.sid}
+              key={beatmapSelectionId(item)}
               item={item}
-              selected={selectedSids.has(item.sid)}
+              selected={selection.has(beatmapSelectionId(item))}
               onToggleSelect={onToggleSelect}
               onDownload={onDownloadOne}
               onOpenTagModal={onOpenTagModal}
               onOpenExternal={onOpenExternal}
               playingSid={playingSid}
               onTogglePreview={onTogglePreview}
-              annotation={tagStore.annotations[String(item.sid)]}
+              annotation={tagStore.annotations[beatmapSelectionId(item)]}
               allCustomTags={tagStore.tags}
               activeTask={taskBySid.get(item.sid)}
             />

@@ -1,3 +1,4 @@
+import { useLocale } from '../i18n';
 import React, { useState } from 'react';
 import {
   CheckCircle2,
@@ -25,6 +26,7 @@ interface DownloadDrawerProps {
   onClearCompleted: () => void;
   onOpenFolder: () => void;
   onOpenTaskPath: (targetPath: string) => void;
+  onConfirmImport: (taskId: string) => void;
   onImportAllToLazer: (paths: string[]) => void;
 }
 
@@ -48,8 +50,10 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
   onClearCompleted,
   onOpenFolder,
   onOpenTaskPath,
+  onConfirmImport,
   onImportAllToLazer,
 }) => {
+  const { t, message, language } = useLocale();
   const [tab, setTab] = useState<'queue' | 'history'>('queue');
 
   const activeTasks = tasks.filter(
@@ -61,7 +65,7 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
   );
   const failedCount = tasks.filter((t) => t.status === 'failed').length;
   const completedOszPaths = tasks
-    .filter((t) => t.status === 'completed' && t.targetPath?.toLowerCase().endsWith('.osz'))
+    .filter((t) => t.status === 'completed' && t.lazerState === 'saved' && t.targetPath)
     .map((t) => t.targetPath!);
   const totalSpeed = activeTasks.reduce((sum, t) => sum + (t.speedBytesPerSec || 0), 0);
 
@@ -80,21 +84,21 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
                 className={`seg-tab ${tab === 'queue' ? 'active' : ''}`}
                 onClick={() => setTab('queue')}
               >
-                队列 ({tasks.length})
+                {t('队列 (', 'Queue (')}{tasks.length})
               </button>
               <button
                 type="button"
                 className={`seg-tab ${tab === 'history' ? 'active' : ''}`}
                 onClick={() => setTab('history')}
               >
-                历史 ({history.length})
+                {t('历史 (', 'History (')}{history.length})
               </button>
             </div>
             <div style={{ display: 'flex', gap: 4 }}>
               <button
                 type="button"
                 className="btn btn-ghost btn-icon"
-                title="打开目标目录"
+                title={t('打开目标目录', 'Open destination folder')}
                 onClick={onOpenFolder}
               >
                 <FolderOpen size={14} />
@@ -102,7 +106,7 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
               <button
                 type="button"
                 className="btn btn-ghost btn-icon"
-                title="收起"
+                title={t('收起', 'Collapse')}
                 onClick={onToggleOpen}
               >
                 <X size={15} />
@@ -125,7 +129,7 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
                   }}
                 >
                   <span className="tabular">
-                    进行中 {activeTasks.length} · 失败 {failedCount}
+                    {t('进行中', 'Active')} {activeTasks.length} {t('· 失败', '· Failed')} {failedCount}
                   </span>
                   <div style={{ display: 'flex', gap: 6 }}>
                     {clientType === 'lazer' && completedOszPaths.length > 0 && (
@@ -134,7 +138,7 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
                         className="btn btn-primary btn-sm"
                         onClick={() => onImportAllToLazer(completedOszPaths)}
                       >
-                        导入 lazer ({completedOszPaths.length})
+                        {t('导入 lazer (', 'Send to lazer (')}{completedOszPaths.length})
                       </button>
                     )}
                     {failedCount > 0 && (
@@ -144,7 +148,7 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
                         onClick={onRetryAllFailed}
                       >
                         <RotateCw size={12} />
-                        重试失败
+                        {t('重试失败', 'Retry failed')}
                       </button>
                     )}
                     <button
@@ -153,7 +157,7 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
                       onClick={onClearCompleted}
                     >
                       <Trash2 size={12} />
-                      清理已完成
+                      {t('清理已完成', 'Clear completed')}
                     </button>
                   </div>
                 </div>
@@ -162,15 +166,14 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
               <div className="dl-list">
                 {tasks.length === 0 ? (
                   <div style={{ textAlign: 'center', padding: '36px 12px', color: 'var(--text-muted)', fontSize: 12.5 }}>
-                    下载队列为空，勾选谱面即可批量极速下载
+                    {t('下载队列为空，勾选谱面即可批量极速下载', 'Your queue is empty. Select beatmaps to download them together.')}
                   </div>
                 ) : (
                   tasks.map((task) => {
                     const isActive =
                       task.status === 'queued' ||
                       task.status === 'downloading' ||
-                      task.status === 'verifying' ||
-                      task.status === 'importing';
+                      task.status === 'verifying';
 
                     return (
                       <div key={task.id} className="dl-item">
@@ -189,21 +192,24 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
                             </div>
                             <div style={{ fontSize: 11, color: 'var(--text-muted)' }} className="tabular">
                               {task.mirror ? `${MIRROR_LABEL[task.mirror]} · ` : ''}
-                              {task.status === 'queued' && '等待队列...'}
+                              {task.status === 'queued' && t('等待队列...', 'Queued…')}
                               {task.status === 'downloading' &&
                                 `${formatBytes(task.bytesReceived)}${
                                   task.totalBytes > 0 ? ` / ${formatBytes(task.totalBytes)}` : ''
                                 } ${formatSpeed(task.speedBytesPerSec)}`}
-                              {task.status === 'verifying' && '校验 .osz 完整性...'}
-                              {task.status === 'importing' && '正在导入本地目录...'}
-                              {task.status === 'completed' &&
-                                (clientType === 'lazer'
-                                  ? '已下载 .osz（已唤起或可点上方导入 osu!lazer）'
-                                  : task.targetPath?.toLowerCase().endsWith('.osz')
-                                    ? '已下载 .osz（进入选歌界面或按 F5 自动导入）'
-                                    : '已完成并解压（游戏内按 F5 刷新）')}
-                              {task.status === 'cancelled' && '已取消'}
-                              {task.status === 'failed' && (task.error || '下载失败')}
+                              {task.status === 'verifying' && t('校验 .osz 完整性...', 'Verifying .osz…')}
+                              {task.status === 'importing' && (task.lazerState ? t('正在发送导入请求…', 'Sending import request…') : t('正在保存文件…', 'Saving file…'))}
+                              {task.status === 'completed' && (task.lazerState === 'saved'
+                                ? t('已保存 .osz · 待导入', 'Saved .osz · Ready to import')
+                                : task.lazerState === 'sent'
+                                  ? t('已发送 · 请在游戏内核实', 'Sent · Check in game')
+                                  : task.lazerState === 'confirmed'
+                                    ? t('已确认导入', 'Import confirmed')
+                                    : task.targetPath?.toLowerCase().endsWith('.osz')
+                                      ? t('已下载 .osz', 'Downloaded .osz')
+                                      : t('已完成并解压（游戏内按 F5 刷新）', 'Extracted · Press F5 in game'))}
+                              {task.status === 'cancelled' && t('已取消', 'Cancelled')}
+                              {task.status === 'failed' && (task.error ? message(task.error) : t('下载失败', 'Download failed'))}
                             </div>
                           </div>
 
@@ -212,7 +218,7 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
                               <button
                                 type="button"
                                 className="btn btn-ghost btn-icon"
-                                title="取消"
+                                title={t('取消', 'Cancel')}
                                 onClick={() => onCancel(task.id)}
                               >
                                 <XCircle size={14} />
@@ -222,17 +228,31 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
                               <button
                                 type="button"
                                 className="btn btn-ghost btn-icon"
-                                title="重试"
+                                title={task.lazerState === 'failed' ? t('仅重试导入', 'Retry import only') : t('重试下载', 'Retry download')}
                                 onClick={() => onRetry(task.id)}
                               >
                                 <RotateCw size={14} />
                               </button>
                             )}
-                            {task.status === 'completed' && task.targetPath && (
+                            {clientType === 'lazer' && task.status === 'completed' &&
+                              (task.lazerState === 'sent' || task.lazerState === 'saved') && (
+                              <>
+                                <button type="button" className="btn btn-sm"
+                                  onClick={() => onImportAllToLazer([task.targetPath!])}>
+                                  {task.lazerState === 'saved' ? t('导入', 'Send') : t('重发', 'Resend')}
+                                </button>
+                                <button type="button" className="btn btn-sm"
+                                  title={t('已在游戏内确认导入，今后批量下载可跳过此曲包', 'Mark this set as imported after checking in game. Future batches can skip it.')}
+                                  onClick={() => onConfirmImport(task.id)}>
+                                  {t('确认已导入', 'Confirm import')}
+                                </button>
+                              </>
+                            )}
+                            {(task.status === 'completed' || task.lazerState === 'failed') && task.targetPath && (
                               <button
                                 type="button"
                                 className="btn btn-ghost btn-icon"
-                                title="定位文件"
+                                title={t('定位文件', 'Show file')}
                                 onClick={() => onOpenTaskPath(task.targetPath!)}
                               >
                                 <CheckCircle2 size={14} color="var(--emerald)" />
@@ -273,7 +293,7 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
             <div className="dl-list">
               {history.length === 0 ? (
                 <div style={{ textAlign: 'center', padding: '36px 12px', color: 'var(--text-muted)', fontSize: 12.5 }}>
-                  暂无下载历史记录
+                  {t('暂无下载历史记录', 'No download history yet')}
                 </div>
               ) : (
                 history.slice(0, 60).map((h, i) => (
@@ -293,12 +313,13 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
                       <span
                         className={`badge ${h.status === 'completed' ? 'badge-owned' : 'badge-mod'}`}
                       >
-                        {h.status === 'completed' ? '成功' : '失败'}
+                        {h.lazerState === 'sent' ? t('已发送', 'Sent') : h.lazerState === 'saved' ? t('已保存', 'Saved') :
+                          h.lazerState === 'failed' ? t('导入失败', 'Import failed') : h.status === 'completed' ? t('成功', 'Completed') : t('失败', 'Failed')}
                       </span>
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--text-muted)' }} className="tabular">
                       {h.mirror ? MIRROR_LABEL[h.mirror] : '-'} · {formatBytes(h.sizeBytes)} ·{' '}
-                      {new Date(h.timestamp).toLocaleString()}
+                      {new Date(h.timestamp).toLocaleString(language)}
                     </div>
                   </div>
                 ))
@@ -316,8 +337,8 @@ export const DownloadDrawer: React.FC<DownloadDrawerProps> = ({
         <Download size={15} color={activeTasks.length > 0 ? 'var(--accent)' : undefined} />
         <span className="tabular">
           {activeTasks.length > 0
-            ? `下载中 (${activeTasks.length}) ${totalSpeed > 0 ? formatSpeed(totalSpeed) : ''}`
-            : `下载队列${tasks.length > 0 ? ` (${tasks.length})` : ''}`}
+            ? t(`下载中 (${activeTasks.length}) ${totalSpeed > 0 ? formatSpeed(totalSpeed) : ''}`, `Downloading (${activeTasks.length}) ${totalSpeed > 0 ? formatSpeed(totalSpeed) : ''}`)
+            : t(`下载队列${tasks.length > 0 ? ` (${tasks.length})` : ''}`, `Downloads${tasks.length > 0 ? ` (${tasks.length})` : ''}`)}
         </span>
       </button>
     </>

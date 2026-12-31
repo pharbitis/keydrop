@@ -127,6 +127,7 @@ export class DownloadManager {
   cancel(taskId: string): void {
     const task = this.tasks.find((t) => t.id === taskId);
     if (!task) return;
+    if (task.status === 'importing') return;
     if (task.status === 'queued') {
       task.status = 'cancelled';
       task.finishedAt = Date.now();
@@ -147,39 +148,90 @@ export class DownloadManager {
     if (!task) return;
     if (task.status !== 'failed' && task.status !== 'cancelled') return;
 
+    this.resetTask(task);
+    this.broadcast(true);
+    this.pump();
+  }
+
+  private resetTask(task: DownloadTask): void {
     task.status = 'queued';
     task.error = undefined;
+    task.finishedAt = undefined;
+    if (task.lazerState === 'failed' && task.targetPath) return;
     task.attemptedMirrors = [];
     task.mirror = null;
     task.bytesReceived = 0;
     task.totalBytes = 0;
     task.progress = 0;
     task.speedBytesPerSec = 0;
-    task.finishedAt = undefined;
+  }
+
+  retryAllFailed(): void {
+    for (const task of this.tasks) {
+      if (task.status === 'failed') this.resetTask(task);
+    }
     this.broadcast(true);
     this.pump();
   }
 
-  retryAllFailed(): void {
-    let changed = false;
-    for (const task of this.tasks) {
-      if (task.status === 'failed') {
-        task.status = 'queued';
-        task.error = undefined;
-        task.attemptedMirrors = [];
-        task.mirror = null;
-        task.bytesReceived = 0;
-        task.totalBytes = 0;
-        task.progress = 0;
-        task.speedBytesPerSec = 0;
-        task.finishedAt = undefined;
-        changed = true;
-      }
+  confirmLazerImport(taskId: string): void {
+    const task = this.tasks.find((t) => t.id === taskId);
+    if (this.store.getSettings().clientType !== 'lazer' || !task ||
+        task.status !== 'completed' || !task.lazerState || task.lazerState === 'confirmed') return;
+    this.store.recordLazerImportedSid(task.sid);
+    this.localOsu.markOwned(task.sid);
+    task.lazerState = 'confirmed';
+    this.broadcast(true);
+    this.options.onOwnedUpdated?.();
+  }
+
+  async sendToLazer(paths: string[]): Promise<{ launched: number; error?: string }> {
+    const requested = new Set(paths);
+    const candidates = this.tasks.filter((task) => {
+      if (!task.targetPath || task.status !== 'completed' ||
+          (task.lazerState !== 'saved' && task.lazerState !== 'sent')) return false;
+      return requested.delete(task.targetPath);
+    });
+    const results = await Promise.all(candidates.map((task) => this.launchLazer(task)));
+    const launched = results.filter(Boolean).length;
+    const missed = candidates.length - launched + requested.size;
+    return { launched, ...(missed ? { error: `有 ${missed} 个导入请求未发送，请查看下载队列` } : {}) };
+  }
+
+  // A successful launch only acknowledges dispatch. Confirmation is explicit in the queue.
+  private async launchLazer(task: DownloadTask): Promise<boolean> {
+    task.status = 'importing';
+    task.finishedAt = undefined;
+    task.speedBytesPerSec = 0;
+    this.broadcast(true);
+    const attempt = this.lazerLaunchChain.then(async () => {
+      if (this.store.getSettings().clientType !== 'lazer') throw new Error('请先切换至 osu!lazer');
+      if (!task.targetPath || !fs.existsSync(task.targetPath)) throw new Error('文件已移动或删除，请重新下载');
+      if (!this.options.lazerLauncher) throw new Error('未配置 osu!lazer 导入启动器');
+      await this.options.lazerLauncher(task.targetPath);
+      await new Promise((resolve) => setTimeout(resolve, 450));
+    });
+    // Allow the next item to start even if this launcher failed.
+    this.lazerLaunchChain = attempt.catch(() => undefined);
+    try {
+      await attempt;
+      task.status = 'completed';
+      task.lazerState = 'sent';
+      task.error = undefined;
+    } catch (error) {
+      task.status = 'failed';
+      task.lazerState = 'failed';
+      task.error = `导入失败：${error instanceof Error ? error.message : String(error)}`;
     }
-    if (changed) {
-      this.broadcast(true);
-      this.pump();
-    }
+    task.finishedAt = Date.now();
+    this.store.appendHistory({
+      sid: task.sid, title: task.title, artist: task.artist, mirror: task.mirror,
+      sizeBytes: task.bytesReceived, targetPath: task.targetPath, status: task.status,
+      lazerState: task.lazerState, error: task.error, timestamp: task.finishedAt,
+    });
+    this.broadcast(true);
+    this.checkIdle();
+    return task.status === 'completed';
   }
 
   clearCompleted(): void {
@@ -241,6 +293,10 @@ export class DownloadManager {
   }
 
   private async runTask(task: DownloadTask): Promise<void> {
+    if (task.lazerState === 'failed' && task.targetPath) {
+      await this.launchLazer(task);
+      return;
+    }
     const settings = this.store.getSettings();
     const mirrors = this.getMirrorOrder(settings.preferredMirror);
     const partPath = path.join(this.tempDir, `${task.id}.osz.part`);
@@ -327,19 +383,13 @@ export class DownloadManager {
           partPath,
           settings.downloadDir,
           { sid: task.sid, artist: task.artist, title: task.title },
-          true
+          false
         );
-        this.store.recordLazerImportedSid(task.sid);
-        if (settings.importMode === 'lazer_auto_import' && this.options.lazerLauncher) {
-          const launcher = this.options.lazerLauncher;
-          const fileToLaunch = targetPath;
-          this.lazerLaunchChain = this.lazerLaunchChain
-            .then(async () => {
-              await launcher(fileToLaunch);
-              await new Promise((r) => setTimeout(r, 450));
-            })
-            .catch(() => undefined);
-          await this.lazerLaunchChain;
+        task.targetPath = targetPath;
+        task.lazerState = 'saved';
+        if (settings.importMode === 'lazer_auto_import') {
+          await this.launchLazer(task);
+          return;
         }
       } else if (settings.importMode === 'extract_to_songs' && hasSongsDir) {
         targetPath = await this.localOsu.extractOszToSongs(partPath, settings.songsDir, {
@@ -376,6 +426,7 @@ export class DownloadManager {
         mirror: task.mirror,
         sizeBytes: stat.size,
         targetPath,
+        lazerState: task.lazerState,
         status: 'completed',
         timestamp: Date.now(),
       });

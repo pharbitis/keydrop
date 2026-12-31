@@ -100,13 +100,14 @@ function normalizeOsuDirectSet(raw: any): BeatmapSetItem | null {
       stars: Number((Number(bm.difficulty_rating ?? 0)).toFixed(2)),
       bpm: Math.round(Number(bm.bpm ?? raw.bpm ?? 0)),
       lengthSec: Math.round(Number(bm.total_length ?? bm.hit_length ?? 0)),
-      od: Number(bm.accuracy ?? 0),
-      hp: Number(bm.drain ?? 0),
+      od: bm.accuracy == null ? null : Number(bm.accuracy),
+      hp: bm.drain == null ? null : Number(bm.drain),
       circles: Number(bm.count_circles ?? 0),
       sliders: Number(bm.count_sliders ?? 0),
       playcount: Number(bm.playcount ?? 0),
       passcount: Number(bm.passcount ?? 0),
       ...analysis,
+      lnRatio: bm.count_circles == null || bm.count_sliders == null ? null : analysis.lnRatio,
     });
   }
 
@@ -162,13 +163,14 @@ export function normalizeSayobotInfo(data: any): BeatmapSetItem | null {
       stars: Number((Number(bm.star ?? 0)).toFixed(2)),
       bpm: Math.round(Number(data.bpm ?? 0)),
       lengthSec: Math.round(Number(bm.length ?? 0)),
-      od: Number(bm.OD ?? 0),
-      hp: Number(bm.HP ?? 0),
+      od: bm.OD == null ? null : Number(bm.OD),
+      hp: bm.HP == null ? null : Number(bm.HP),
       circles: Number(bm.circles ?? 0),
       sliders: Number(bm.sliders ?? 0),
       playcount: Number(bm.playcount ?? 0),
       passcount: Number(bm.passcount ?? 0),
       ...analysis,
+      lnRatio: bm.circles == null || bm.sliders == null ? null : analysis.lnRatio,
     });
   }
 
@@ -268,28 +270,25 @@ export class OsuSearchService {
       };
     }
 
-    // Try osu.direct first (returns full diffs in one call), fall back to Sayobot
+    // Offsets belong to a provider. Never splice pages from different catalogues.
+    if (params.source === 'sayobot') {
+      return { ...(await this.searchSayobot(filters)), source: 'sayobot' };
+    }
     try {
-      const items = await this.searchOsuDirect(filters);
+      return { ...(await this.searchOsuDirect(filters)), source: 'osudirect' };
+    } catch (error) {
+      if (params.source === 'osudirect') throw error;
       return {
-        items,
-        source: 'osudirect',
-        hasMore: items.length >= Math.min(8, filters.limit),
-        nextOffset: filters.offset + filters.limit,
-      };
-    } catch {
-      const items = await this.searchSayobot(filters);
-      return {
-        items,
+        ...(await this.searchSayobot(filters)),
         source: 'sayobot',
-        hasMore: items.length >= Math.min(8, filters.limit),
-        nextOffset: filters.offset + filters.limit,
         warning: 'osu.direct 暂不可达，已自动切换至 Sayobot（小夜镜像）检索',
       };
     }
   }
 
-  private async searchOsuDirect(filters: NormalizedFilters): Promise<BeatmapSetItem[]> {
+  private async searchOsuDirect(
+    filters: NormalizedFilters
+  ): Promise<Omit<SearchResult, 'source'>> {
     const qs = new URLSearchParams();
     qs.set('mode', '3');
     // Fetch a slightly wider batch so post-filtering (keys/stars/pattern) yields a full page
@@ -318,20 +317,32 @@ export class OsuSearchService {
     }
 
     const items: BeatmapSetItem[] = [];
+    const cachePage: BeatmapSetItem[] = [];
+    let consumed = 0;
     for (const raw of rawList) {
+      // Stop before sorting. The next request must start at the first unread raw set.
+      consumed++;
       const normalized = normalizeOsuDirectSet(raw);
       if (!normalized) continue;
-      this.store.cacheBeatmapSet(normalized);
+      cachePage.push(normalized);
       const matchingDiffs = normalized.diffs.filter((d) => matchesDiffFilters(d, filters));
       if (matchingDiffs.length === 0) continue;
       items.push({ ...normalized, diffs: matchingDiffs });
+      if (items.length === filters.limit) break;
     }
 
+    await this.store.cacheBeatmapPage(cachePage);
     this.applyClientSort(items, filters.sort);
-    return items.slice(0, filters.limit);
+    return {
+      items,
+      nextOffset: filters.offset + consumed,
+      hasMore: consumed < rawList.length || rawList.length >= fetchAmount,
+    };
   }
 
-  private async searchSayobot(filters: NormalizedFilters): Promise<BeatmapSetItem[]> {
+  private async searchSayobot(
+    filters: NormalizedFilters
+  ): Promise<Omit<SearchResult, 'source'>> {
     const payload: Record<string, unknown> = {
       cmd: 'beatmaplist',
       limit: Math.min(30, filters.limit),
@@ -377,7 +388,11 @@ export class OsuSearchService {
     }
 
     this.applyClientSort(items, filters.sort);
-    return items;
+    return {
+      items,
+      nextOffset: filters.offset + (json.data?.length ?? 0),
+      hasMore: (json.data?.length ?? 0) >= Number(payload.limit),
+    };
   }
 
   private applyClientSort(items: BeatmapSetItem[], sort: NormalizedFilters['sort']): void {
@@ -408,7 +423,7 @@ export class OsuSearchService {
         const json = (await res.json()) as { data?: unknown };
         const item = normalizeSayobotInfo(json.data);
         if (item) {
-          this.store.cacheBeatmapSet(item);
+          await this.store.cacheBeatmapSet(item);
           return item;
         }
       }
@@ -425,7 +440,7 @@ export class OsuSearchService {
         const json = await res.json();
         const item = normalizeOsuDirectSet(json);
         if (item) {
-          this.store.cacheBeatmapSet(item);
+          await this.store.cacheBeatmapSet(item);
           return item;
         }
       }
@@ -451,8 +466,8 @@ export class OsuSearchService {
         const json = (await res.json()) as { data?: unknown };
         const item = normalizeSayobotInfo(json.data);
         if (item) {
-          this.store.cacheBeatmapSet(item);
-          this.store.cacheBidToSid(bid, item.sid);
+          await this.store.cacheBeatmapSet(item);
+          if (!item.diffs.some(diff => diff.bid === bid)) await this.store.cacheBidToSid(bid, item.sid);
           return item;
         }
       }
@@ -468,7 +483,7 @@ export class OsuSearchService {
       if (res.ok) {
         const bm = (await res.json()) as { beatmapset_id?: number };
         if (bm?.beatmapset_id) {
-          this.store.cacheBidToSid(bid, bm.beatmapset_id);
+          await this.store.cacheBidToSid(bid, bm.beatmapset_id);
           return this.fetchSetBySid(bm.beatmapset_id);
         }
       }
@@ -487,6 +502,13 @@ export class OsuSearchService {
             : await this.fetchSetByBid(input.id);
         if (!item) {
           return { input, error: `未找到对应的 mania 谱面 (${input.kind}=${input.id})` };
+        }
+        if (input.kind === 'bid') {
+          const diff = item.diffs.find((d) => d.bid === input.id);
+          if (!diff) return { input, error: '找不到对应的 mania 难度' };
+          return { input, item: {
+            ...item, diffs: [diff], practice: { bid: diff.bid, mod: 'NM', version: diff.version },
+          } };
         }
         return { input, item };
       } catch (err) {

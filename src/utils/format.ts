@@ -1,4 +1,5 @@
 import { getOsuDifficultyStyle } from '@shared/star-color';
+import { practiceTarget } from '@shared/beatmap-selection';
 import type { BeatmapSetItem, BeatmapTagSnapshot, CuratedTier } from '@shared/types';
 
 export const TIER_META: Array<{ id: CuratedTier; label: string; sub: string }> = [
@@ -70,12 +71,16 @@ export function getStarBadgeStyle(stars: number): {
 }
 
 export function buildTagSnapshot(item: BeatmapSetItem): BeatmapTagSnapshot {
-  const keys = [...new Set(item.diffs.map((d) => d.keys))].sort((a, b) => a - b);
-  const stars = item.diffs.map((d) => d.stars);
-  const patternCategories = [...new Set(item.diffs.map((d) => d.patternCategory))];
-  const autoTags = [...new Set(item.diffs.flatMap((d) => d.autoTags))].slice(0, 6);
+  if (item.savedSnapshot) return item.savedSnapshot;
+  const practice = practiceTarget(item);
+  const diffs = practice ? item.diffs.filter((d) => d.bid === practice.bid) : item.diffs;
+  const keys = [...new Set(diffs.map((d) => d.keys))].sort((a, b) => a - b);
+  const stars = diffs.map((d) => d.stars);
+  const patternCategories = [...new Set(diffs.map((d) => d.patternCategory))];
+  const autoTags = [...new Set(diffs.flatMap((d) => d.autoTags))].slice(0, 6);
   return {
     sid: item.sid,
+    practice,
     title: item.title,
     artist: item.artist,
     creator: item.creator,

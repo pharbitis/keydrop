@@ -1,3 +1,4 @@
+import { useLocale } from '../../i18n';
 import React from 'react';
 import { FolderOpen, FolderSearch, RefreshCw } from 'lucide-react';
 import type {
@@ -38,6 +39,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onExportTags,
   onImportTags,
 }) => {
+  const { t } = useLocale();
   const handleSwitchClient = (nextClient: ClientType) => {
     if (nextClient === settings.clientType) return;
     if (nextClient === 'lazer') {
@@ -68,9 +70,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="view-scroll">
       <div className="view-header">
         <div>
-          <h1 className="view-title">设置与目录</h1>
+          <h1 className="view-title">{t('设置与目录', 'Settings')}</h1>
           <p className="view-desc">
-            支持 osu! stable（传统版）与 osu! lazer（新版）双模式切换、镜像容灾与个人数据备份
+            {t('支持 osu! stable（传统版）与 osu! lazer（新版）双模式切换、镜像容灾与个人数据备份', 'Choose your osu! client, configure downloads and back up your tags.')}
           </p>
         </div>
       </div>
@@ -79,8 +81,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <section className="settings-card">
           <div className="setting-row">
             <div className="setting-label">
-              <h3>osu! 客户端版本</h3>
-              <small>根据你游玩的客户端版本自动适配本地去重与 .osz 导入流程</small>
+              <h3>{t('osu! 客户端版本', 'osu! client')}</h3>
+              <small>{t('根据你游玩的客户端版本自动适配本地去重与 .osz 导入流程', 'The client determines how KEYDROP imports maps and detects duplicates.')}</small>
             </div>
             <div className="seg-tabs">
               <button
@@ -88,14 +90,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 className={`seg-tab ${settings.clientType === 'stable' ? 'active' : ''}`}
                 onClick={() => handleSwitchClient('stable')}
               >
-                osu! stable（传统版）
+                {t('osu! stable（传统版）', 'osu! stable')}
               </button>
               <button
                 type="button"
                 className={`seg-tab ${settings.clientType === 'lazer' ? 'active' : ''}`}
                 onClick={() => handleSwitchClient('lazer')}
               >
-                osu! lazer（新版）
+                {t('osu! lazer（新版）', 'osu! lazer')}
               </button>
             </div>
           </div>
@@ -104,16 +106,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <>
               <div className="setting-row">
                 <div className="setting-label">
-                  <strong>Songs 目录（用于自动去重与一键导入）</strong>
-                  <small className="mono">{settings.songsDir || '尚未设置'}</small>
+                  <strong>{t('Songs 目录（用于自动去重与一键导入）', 'Songs folder')}</strong>
+                  <small className="mono">{settings.songsDir || t('尚未设置', 'Not set')}</small>
                 </div>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button type="button" className="btn btn-sm" onClick={() => void onAutoDetectOsu()}>
                     <FolderSearch size={13} />
-                    自动探测
+                    {t('自动探测', 'Detect')}
                   </button>
                   <button type="button" className="btn btn-sm" onClick={() => void onPickSongsDir()}>
-                    选择目录
+                    {t('选择目录', 'Browse')}
                   </button>
                   <button
                     type="button"
@@ -122,13 +124,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onClick={() => void onRescanSongs()}
                   >
                     <RefreshCw size={13} />
-                    重新扫描 ({localStatus?.ownedCount ?? 0})
+                    {t('重新扫描 (', 'Rescan (')}{localStatus?.ownedCount ?? 0})
                   </button>
                   <button
                     type="button"
                     className="btn btn-ghost btn-icon"
                     disabled={!settings.songsDir}
-                    title="在资源管理器中打开 Songs"
+                    title={t('在资源管理器中打开 Songs', 'Open Songs in Explorer')}
                     onClick={() => void onOpenSongsFolder()}
                   >
                     <FolderOpen size={14} />
@@ -138,8 +140,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <div className="setting-row">
                 <div className="setting-label">
-                  <strong>下载完成后导入方式（stable）</strong>
-                  <small>osu! stable 推荐「直接保存 .osz 到 Songs 根目录」，进入选歌界面或按 F5 即自动导入</small>
+                  <strong>{t('下载完成后导入方式（stable）', 'Import method (stable)')}</strong>
+                  <small>{t('osu! stable 推荐「直接保存 .osz 到 Songs 根目录」，进入选歌界面或按 F5 即自动导入', 'Save .osz files to Songs. Open song selection or press F5 to import them.')}</small>
                 </div>
                 <select
                   className="select"
@@ -148,9 +150,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     void onUpdateSettings({ importMode: e.target.value as ImportMode })
                   }
                 >
-                  <option value="save_osz_to_songs">直接下载 .osz 到 Songs 根目录（osu! stable 推荐）</option>
-                  <option value="save_osz_to_dir">仅保存 .osz 到下载目录（手动拖入游戏）</option>
-                  <option value="extract_to_songs">手动解压文件夹到 Songs（需游戏内按 F5 重建索引）</option>
+                  <option value="save_osz_to_songs">{t('直接下载 .osz 到 Songs 根目录（osu! stable 推荐）', 'Save .osz to Songs (recommended)')}</option>
+                  <option value="save_osz_to_dir">{t('仅保存 .osz 到下载目录（手动拖入游戏）', 'Save .osz to downloads for manual import')}</option>
+                  <option value="extract_to_songs">{t('手动解压文件夹到 Songs（需游戏内按 F5 重建索引）', 'Extract to Songs (press F5 in game)')}</option>
                 </select>
               </div>
             </>
@@ -158,32 +160,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <>
               <div className="banner info" style={{ marginBottom: 0 }}>
                 <span>
-                  osu!lazer 使用 Realm 哈希库存储谱面，不支持直接丢入文件夹；KEYDROP 会将 `.osz` 下载至下方目录，并可自动逐个唤起 osu!lazer 导入，或在下载队列中一键批量导入 / 打开文件夹拖入游戏窗口。
+                  {t('osu!lazer 使用 Realm 哈希库存储谱面，不支持直接丢入文件夹；KEYDROP 会将 `.osz` 下载至下方目录，并可自动逐个唤起 osu!lazer 导入，或在下载队列中一键批量导入 / 打开文件夹拖入游戏窗口。', 'osu!lazer stores beatmaps in a managed library. KEYDROP saves .osz files to the folder below. Send them to lazer automatically, send a batch from the queue or drag files into the game.')}
                 </span>
               </div>
 
               <div className="setting-row">
                 <div className="setting-label">
-                  <strong>osu!lazer 可执行文件（osu!.exe）</strong>
+                  <strong>{t('osu!lazer 可执行文件（osu!.exe）', 'osu!lazer executable (osu!.exe)')}</strong>
                   <small className="mono">
-                    {settings.lazerExePath || '未指定（将尝试使用系统 .osz 文件关联自动打开）'}
+                    {settings.lazerExePath || t('未指定（将尝试使用系统 .osz 文件关联自动打开）', 'Not set. KEYDROP will try the default .osz app.')}
                   </small>
                 </div>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button type="button" className="btn btn-sm" onClick={() => void onAutoDetectOsu()}>
                     <FolderSearch size={13} />
-                    自动探测 lazer
+                    {t('自动探测 lazer', 'Detect lazer')}
                   </button>
                   <button type="button" className="btn btn-sm" onClick={() => void onPickLazerExe()}>
-                    选择 osu!.exe
+                    {t('选择 osu!.exe', 'Select osu!.exe')}
                   </button>
                 </div>
               </div>
 
               <div className="setting-row">
                 <div className="setting-label">
-                  <strong>下载完成后导入方式（lazer）</strong>
-                  <small>自动唤起会按 0.45 秒间隔逐一交给 osu!lazer 导入，避免并发拉起拥堵</small>
+                  <strong>{t('下载完成后导入方式（lazer）', 'Import method (lazer)')}</strong>
+                  <small>{t('自动唤起会按 0.45 秒间隔逐一交给 osu!lazer 导入，避免并发拉起拥堵', 'Automatic import sends files to osu!lazer at 450 ms intervals.')}</small>
                 </div>
                 <select
                   className="select"
@@ -196,30 +198,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     void onUpdateSettings({ importMode: e.target.value as ImportMode })
                   }
                 >
-                  <option value="lazer_auto_import">下载后自动唤起 osu!lazer 导入（推荐）</option>
-                  <option value="save_osz_to_dir">仅保存 .osz 到下载目录（拖入游戏窗口或队列一键导入）</option>
+                  <option value="lazer_auto_import">{t('下载后自动唤起 osu!lazer 导入（推荐）', 'Send to osu!lazer automatically (recommended)')}</option>
+                  <option value="save_osz_to_dir">{t('仅保存 .osz 到下载目录（拖入游戏窗口或队列一键导入）', 'Save .osz only (send later or drag into game)')}</option>
                 </select>
               </div>
 
               <div className="setting-row">
                 <div className="setting-label">
-                  <strong>lazer 已追踪下载/导入记录</strong>
+                  <strong>{t('lazer 去重记录', 'lazer import history')}</strong>
                   <small className="tabular">
-                    当前已记录 {localStatus?.ownedCount ?? 0} 套谱面用于批量去重（结合下载目录中的 .osz）
+                    {t(`共 ${localStatus?.ownedCount ?? 0} 套。新下载的谱面需在队列确认导入后才会去重。旧版记录可手动清空。`, `Tracking ${localStatus?.ownedCount ?? 0} sets. Confirm new imports in the queue to skip them in future batches. You can clear older records.`)}
                   </small>
                 </div>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button type="button" className="btn btn-sm" onClick={() => void onRescanSongs()}>
                     <RefreshCw size={13} />
-                    重新扫描
+                    {t('重新扫描', 'Rescan')}
                   </button>
                   <button
                     type="button"
                     className="btn btn-sm"
-                    disabled={settings.lazerImportedSids.length === 0}
+                    disabled={!localStatus?.ownedCount}
                     onClick={() => void onUpdateSettings({ lazerImportedSids: [] })}
                   >
-                    清空历史记录
+                    {t('清空历史记录', 'Clear history')}
                   </button>
                 </div>
               </div>
@@ -231,19 +233,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="setting-label">
                 <strong>
                   {settings.clientType === 'lazer'
-                    ? '.osz 下载与导入目录（lazer）'
-                    : '自定义 .osz 下载目录'}
+                    ? t('.osz 下载与导入目录（lazer）', 'lazer download folder')
+                    : t('自定义 .osz 下载目录', 'Custom .osz download folder')}
                 </strong>
                 <small className="mono">{settings.downloadDir}</small>
               </div>
               <div style={{ display: 'flex', gap: 6 }}>
                 <button type="button" className="btn btn-sm" onClick={() => void onPickDownloadDir()}>
-                  更改目录
+                  {t('更改目录', 'Change folder')}
                 </button>
                 <button
                   type="button"
                   className="btn btn-ghost btn-icon"
-                  title="打开下载目录"
+                  title={t('打开下载目录', 'Open downloads')}
                   onClick={() => void onOpenDownloadFolder()}
                 >
                   <FolderOpen size={14} />
@@ -254,12 +256,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
 
         <section className="settings-card">
-          <h3>下载引擎与镜像容灾</h3>
+          <h3>{t('下载引擎与镜像容灾', 'Download settings')}</h3>
 
           <div className="setting-row">
             <div className="setting-label">
-              <strong>首选下载镜像源</strong>
-              <small>单源超时或限流时自动在 Sayobot / osu.direct / Beatconnect 间无缝切换</small>
+              <strong>{t('首选下载镜像源', 'Preferred mirror')}</strong>
+              <small>{t('单源超时或限流时自动在 Sayobot / osu.direct / Beatconnect 间无缝切换', 'KEYDROP switches between Sayobot, osu.direct and Beatconnect if a mirror times out or limits requests.')}</small>
             </div>
             <select
               className="select"
@@ -268,16 +270,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 void onUpdateSettings({ preferredMirror: e.target.value as MirrorId })
               }
             >
-              <option value="sayobot">Sayobot（小夜镜像，国内最快）</option>
-              <option value="osudirect">osu.direct（全球 CDN）</option>
-              <option value="beatconnect">Beatconnect（海外稳定备用）</option>
+              <option value="sayobot">{t('Sayobot（小夜镜像，国内最快）', 'Sayobot (China)')}</option>
+              <option value="osudirect">{t('osu.direct（全球 CDN）', 'osu.direct (global CDN)')}</option>
+              <option value="beatconnect">{t('Beatconnect（海外稳定备用）', 'Beatconnect (backup)')}</option>
             </select>
           </div>
 
           <div className="setting-row">
             <div className="setting-label">
-              <strong>谱面包体积偏好</strong>
-              <small>mania 玩家通常关闭背景视频，选「无视频」可节省 60%+ 流量与硬盘空间</small>
+              <strong>{t('谱面包体积偏好', 'Package size')}</strong>
+              <small>{t('mania 玩家通常关闭背景视频，选「无视频」可节省 60%+ 流量与硬盘空间', 'Skip background videos to save bandwidth and disk space.')}</small>
             </div>
             <select
               className="select"
@@ -286,16 +288,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 void onUpdateSettings({ packageVariant: e.target.value as PackageVariant })
               }
             >
-              <option value="novideo">无视频（推荐）</option>
-              <option value="full">完整包（含背景视频）</option>
-              <option value="mini">极简包（无视频/无故事板，仅 Sayobot 支持）</option>
+              <option value="novideo">{t('无视频（推荐）', 'No video (recommended)')}</option>
+              <option value="full">{t('完整包（含背景视频）', 'Full (includes videos)')}</option>
+              <option value="mini">{t('极简包（无视频/无故事板，仅 Sayobot 支持）', 'Minimal (no video or storyboard, Sayobot only)')}</option>
             </select>
           </div>
 
           <div className="setting-row">
             <div className="setting-label">
-              <strong>最大并发下载数</strong>
-              <small>同时下载的谱面任务数（1–5），默认 3 兼顾速度与镜像站友好度</small>
+              <strong>{t('最大并发下载数', 'Simultaneous downloads')}</strong>
+              <small>{t('同时下载的谱面任务数（1–5），默认 3 兼顾速度与镜像站友好度', 'Choose 1–5 concurrent downloads. The default is 3.')}</small>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <input
@@ -305,14 +307,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={settings.concurrency}
                 onChange={(e) => void onUpdateSettings({ concurrency: Number(e.target.value) })}
               />
-              <span className="badge badge-neutral tabular">{settings.concurrency} 并发</span>
+              <span className="badge badge-neutral tabular">{settings.concurrency} {t('并发', 'at once')}</span>
             </div>
           </div>
 
           <div className="setting-row">
             <div className="setting-label">
-              <strong>批量下载时自动跳过本地已拥有谱面</strong>
-              <small>避免重复下歌与覆盖已有本地目录</small>
+              <strong>{t('批量下载时自动跳过本地已拥有谱面', 'Skip owned sets in batches')}</strong>
+              <small>{t('避免重复下歌与覆盖已有本地目录', 'Avoid downloading duplicates or overwriting local folders.')}</small>
             </div>
             <input
               type="checkbox"
@@ -323,12 +325,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
 
         <section className="settings-card">
-          <h3>界面与个人数据备份</h3>
+          <h3>{t('界面与个人数据备份', 'Interface and backups')}</h3>
 
           <div className="setting-row">
             <div className="setting-label">
-              <strong>默认全库检索键数</strong>
-              <small>打开「全库检索」时默认锁定的 mania 键数</small>
+              <strong>{t('默认全库检索键数', 'Default key count')}</strong>
+              <small>{t('打开「全库检索」时默认锁定的 mania 键数', 'Initial key filter for Explore.')}</small>
             </div>
             <select
               className="select"
@@ -339,23 +341,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 })
               }
             >
-              <option value="4">4K（默认）</option>
+              <option value="4">{t('4K（默认）', '4K (default)')}</option>
               <option value="7">7K</option>
-              <option value="all">全部键数</option>
+              <option value="all">{t('全部键数', 'All keys')}</option>
             </select>
           </div>
 
           <div className="setting-row">
             <div className="setting-label">
-              <strong>个性化 Tag 与歌单备份</strong>
-              <small>导出或导入 JSON 备份，换电脑也不丢自定义分类和备注</small>
+              <strong>{t('个性化 Tag 与歌单备份', 'Tags and playlists')}</strong>
+              <small>{t('导出或导入 JSON 备份，换电脑也不丢自定义分类和备注', 'Transfer your tags and notes between computers with a JSON backup.')}</small>
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <button type="button" className="btn btn-sm" onClick={() => void onImportTags()}>
-                导入 JSON 备份
+                {t('导入 JSON 备份', 'Import JSON')}
               </button>
               <button type="button" className="btn btn-sm" onClick={() => void onExportTags()}>
-                导出 JSON 备份
+                {t('导出 JSON 备份', 'Export JSON')}
               </button>
             </div>
           </div>
